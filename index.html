@@ -3,39 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<meta name="theme-color" content="#111">
+<meta name="theme-color" content="#001648">
 <title>Thomian Fair 2026 – Gate Scanner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 <style>
+  :root { --navy: #001648; --royal: #0a2a8a; --ink: #0d1b3e; --muted: #5b6785; --line: #dfe3ee; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #111; color: #fff;
+  html, body { margin: 0; min-height: 100%; background: #f4f6fb; color: var(--ink);
     font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
   .hidden { display: none !important; }
-  header { display: flex; justify-content: space-between; align-items: center;
-    padding: 10px 14px; background: #1c1c1c; font-size: 15px; }
-  header b { font-size: 16px; }
-  header button { background: none; border: 1px solid #555; color: #ccc;
-    border-radius: 6px; padding: 4px 10px; font-size: 13px; }
-  #net { font-size: 12px; padding: 2px 8px; border-radius: 10px; margin-left: 8px; }
-  #net.on { background: #1d5e2c; } #net.off { background: #8a5a00; }
-  main { padding: 14px; }
-  #reader { width: 100%; max-width: 480px; margin: 0 auto; border-radius: 12px; overflow: hidden; background:#000; }
+  .serif { font-family: "Playfair Display", Georgia, "Times New Roman", serif; }
+  /* Setup screen */
+  .hero { background: #fff; text-align: center; padding: 18px 16px 10px; border-bottom: 4px solid var(--navy); }
+  .hero img { width: 78%; max-width: 320px; height: auto; }
+  .hero h1 { font-size: 26px; color: var(--navy); margin: 8px 0 0; letter-spacing: .5px; }
+  .rule { display: flex; align-items: center; gap: 10px; margin: 8px auto 0; max-width: 260px; }
+  .rule:before, .rule:after { content: ""; flex: 1; height: 1px; background: #9aa6c4; }
+  .rule span { width: 34px; height: 4px; background: var(--royal); }
+  main { padding: 16px; max-width: 520px; margin: 0 auto; }
+  p.hint { color: var(--muted); font-size: 15px; text-align: center; margin: 4px 0 6px; }
+  label { display: block; margin: 16px 0 6px; color: var(--navy); font-weight: 700; font-size: 14px;
+    text-transform: uppercase; letter-spacing: 1px; }
+  select { width: 100%; font-size: 18px; padding: 13px 12px; border-radius: 10px; border: 2px solid var(--line);
+    background: #fff; color: var(--ink); }
+  .big { display: block; width: 100%; margin: 20px auto 0; padding: 16px; font-size: 18px; font-weight: 700;
+    border: 0; border-radius: 10px; background: var(--navy); color: #fff; letter-spacing: .5px;
+    box-shadow: 0 4px 0 var(--royal); }
+  .big:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--royal); }
+  .motto { text-align: center; color: #8a94ad; font-size: 12px; letter-spacing: 4px; margin: 26px 0 10px; }
+  /* Scanner screen */
+  header { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 12px; background: var(--navy); color: #fff; }
+  header .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  header img { height: 42px; width: auto; background: #fff; border-radius: 6px; padding: 2px; }
+  header b { font-size: 15px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header button { background: none; border: 1px solid #8fa0cc; color: #fff; border-radius: 6px;
+    padding: 6px 10px; font-size: 13px; flex: none; }
+  #net { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; margin-top: 3px; font-weight: 600; }
+  #net.on { background: #1f8a45; } #net.off { background: #c77700; }
+  #reader { width: 100%; border-radius: 14px; overflow: hidden; background: #000; border: 3px solid var(--navy); }
   #reader video { width: 100% !important; }
-  .stats { text-align: center; margin-top: 14px; color: #aaa; font-size: 15px; }
-  .stats b { color: #fff; font-size: 22px; }
-  .big { display: block; width: 100%; max-width: 480px; margin: 14px auto 0; padding: 16px;
-    font-size: 18px; font-weight: 600; border: 0; border-radius: 10px; background: #2f6fed; color: #fff; }
-  .muted { background: #333; }
-  label { display: block; margin: 18px 0 6px; color: #bbb; }
-  select { width: 100%; font-size: 18px; padding: 12px; border-radius: 8px; border: 0; }
-  h1 { font-size: 22px; margin: 6px 0 4px; }
-  p.hint { color: #999; font-size: 14px; }
-  #warn { background: #8a1c1c; padding: 12px; border-radius: 8px; margin-bottom: 12px; }
-  /* Result overlay */
+  #reader:empty { border: 0; }
+  .stats { text-align: center; margin-top: 16px; color: var(--muted); font-size: 15px; }
+  .stats b { color: var(--navy); font-size: 26px; font-family: "Playfair Display", Georgia, serif; }
+  #warn { background: #fde8e8; color: #8a1c1c; border: 1px solid #f3b4b4; padding: 12px; border-radius: 10px; margin-bottom: 12px; }
+  /* Result overlay (kept bold green / red so it reads at arm's length) */
   #result { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center;
-    align-items: center; text-align: center; padding: 24px; z-index: 10; }
+    align-items: center; text-align: center; padding: 24px; z-index: 10; color: #fff; }
   #result.ok { background: #138a36; } #result.bad { background: #c0161c; } #result.amber { background: #c77700; }
   #rIcon { font-size: 110px; line-height: 1; }
-  #rTitle { font-size: 40px; font-weight: 800; margin: 14px 0 8px; }
+  #rTitle { font-size: 42px; font-weight: 800; margin: 14px 0 8px; font-family: "Playfair Display", Georgia, serif; }
   #rDetail { font-size: 20px; line-height: 1.4; max-width: 520px; }
   #rTap { margin-top: 28px; font-size: 15px; opacity: .85; }
 </style>
@@ -44,32 +62,37 @@
 
 <!-- Setup: choose gate & scanner number -->
 <section id="setup" class="hidden">
+  <div class="hero">
+    <img src="logo.jpg" alt="Thomian Fair 2026 – 175 years">
+    <h1 class="serif">GATE SCANNER</h1>
+    <div class="rule"><span></span></div>
+  </div>
   <main>
-    <h1>Thomian Fair 2026 – Gate Scanner</h1>
     <p class="hint">Choose where this phone is scanning. You only do this once.</p>
     <label for="gateSel">Gate</label>
     <select id="gateSel">
-      <option value="Main Gate" data-n="6">Main Gate</option>
-      <option value="Nursery Gate" data-n="4">Nursery Gate</option>
+      <option value="Main Gate" data-n="4">Main Gate</option>
+      <option value="Nursery Gate" data-n="2">Nursery Gate</option>
       <option value="Pool Gate" data-n="2">Pool Gate</option>
     </select>
     <label for="numSel">Scanner number</label>
     <select id="numSel"></select>
-    <button class="big" id="saveSetup">Start scanning</button>
+    <button class="big" id="saveSetup">START SCANNING</button>
+    <div class="motto">ESTO PERPETUA</div>
   </main>
 </section>
 
 <!-- Scanner -->
 <section id="scan" class="hidden">
   <header>
-    <div><b id="whoami"></b><span id="net" class="on">online</span></div>
+    <div class="brand"><img src="logo.jpg" alt=""><div><b id="whoami"></b><span id="net" class="on">online</span></div></div>
     <button id="changeBtn">Change</button>
   </header>
   <main>
     <div id="warn" class="hidden"></div>
     <div id="reader"></div>
-    <button class="big" id="startBtn">Start camera</button>
-    <div class="stats">Admitted so far (all gates): <b id="count">–</b></div>
+    <button class="big" id="startBtn">START CAMERA</button>
+    <div class="stats">Admitted so far (all gates)<br><b id="count">–</b></div>
     <div class="stats" style="font-size:13px">This phone: <span id="mine">0</span> admitted</div>
   </main>
 </section>
