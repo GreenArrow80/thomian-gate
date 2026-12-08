@@ -46,6 +46,12 @@
   .batch .n { font-size: 44px; font-weight: 800; line-height: 1; font-family: "Playfair Display", Georgia, serif; }
   .batch .rs { font-size: 30px; font-weight: 800; line-height: 1; color: #ffe08a; font-family: "Playfair Display", Georgia, serif; }
   .batch .u { font-size: 12px; color: #c5cde3; margin-top: 4px; }
+  .prog { height: 10px; background: rgba(255,255,255,.18); border-radius: 5px; margin-top: 12px; overflow: hidden; }
+  .prog div { height: 100%; width: 0; background: #ffe08a; transition: width .4s; }
+  .togo { font-size: 13px; color: #c5cde3; margin-top: 6px; }
+  .batch.warn { background: #8a4b00; } .batch.full { background: #c0161c; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(192,22,28,.25); } }
+  .big.due { background: #c0161c; color: #fff; border-color: #c0161c; animation: pulse 1.2s infinite; }
   #reader { width: 100%; border-radius: 14px; overflow: hidden; background: #000; border: 3px solid var(--green); margin-top: 12px; }
   #reader:empty { border: 0; margin: 0; }
   #reader video { width: 100% !important; }
@@ -113,6 +119,8 @@
         <div><div class="n" id="bCount">–</div><div class="u">tickets sold</div></div>
         <div><div class="rs" id="bAmt">–</div><div class="u">cash to hand over</div></div>
       </div>
+      <div class="prog"><div id="bProg"></div></div>
+      <div class="togo" id="bTogo"></div>
     </div>
     <div id="reader"></div>
     <button class="big green" id="startBtn">START CAMERA</button>
@@ -135,7 +143,7 @@
     <h3>Close this batch?</h3>
     <div class="amt" id="cAmt"></div>
     <div class="cnt" id="cCnt"></div>
-    <p style="color:#5b6785;font-size:15px;margin:12px 0 0">Hand this cash to the treasurer. The count starts again from zero.</p>
+    <p style="color:#5b6785;font-size:15px;margin:12px 0 0">Hand this cash to the treasurer. The count starts again from zero.<br><small>Batches are handed over at Rs 250,000. Close early only at the end of the day or when told by the treasurer.</small></p>
     <div class="btns"><button class="big outline" id="cNo">Cancel</button><button class="big green" id="cYes">Close batch</button></div>
   </div>
 </div>
@@ -159,6 +167,9 @@ import { initializeFirestore, doc, collection, query, where, onSnapshot, runTran
 
 /* ===== Settings ===== */
 const PRICE = 2000;                          // Rs per ticket
+const HANDOVER_AT = 250000;                  // hand over cash when a batch reaches this amount
+const LIMIT = HANDOVER_AT / PRICE;           // = 125 tickets per batch
+const WARN_AT = LIMIT - 10;                  // early warning 10 tickets before
 const COUNTER_FROM = 4001, COUNTER_TO = 5000;   // ticket numbers kept for counter sales
 const firebaseConfig = {
   apiKey: "AIzaSyBG9tEhWcZ1qmjIORYnhZiKQpPXLtlvYOg",
@@ -205,6 +216,7 @@ function showScan() {
     $("bCount").textContent = cur.count.toLocaleString();
     $("bAmt").textContent = rs(cur.count * PRICE);
     $("batchLbl").textContent = `Batch #${cur.batchNo}` + (cur.openedAt ? ` · since ${fmtTime(cur.openedAt)}` : "");
+    paintBatch();
   }, () => { $("batchLbl").textContent = "Can't reach the database"; }));
   subs.push(onSnapshot(query(collection(db, "batches"), where("counterId", "==", counterId())), s => {
     const rows = s.docs.map(d => d.data()).sort((a, b) => b.batchNo - a.batchNo);
@@ -212,6 +224,17 @@ function showScan() {
       `<tr><td>#${b.batchNo} · ${fmtDT(b.closedAtLocal)}</td><td>${b.count} tickets</td><td class="r">${rs(b.amount)}</td></tr>`).join("")
       : `<tr><td class="empty">No batches closed yet</td></tr>`;
   }));
+}
+
+function paintBatch() {
+  const c = cur.count, left = LIMIT - c;
+  $("bProg").style.width = Math.min(100, c / LIMIT * 100) + "%";
+  const box = document.querySelector(".batch");
+  box.classList.toggle("warn", c >= WARN_AT && c < LIMIT); box.classList.toggle("full", c >= LIMIT);
+  $("closeBtn").classList.toggle("due", c >= LIMIT);
+  $("bTogo").innerHTML = c >= LIMIT ? `<b style="color:#fff">BATCH FULL — hand over ${rs(HANDOVER_AT)} now</b>`
+    : c >= WARN_AT ? `<b style="color:#fff">Only ${left} ticket${left === 1 ? "" : "s"} left — get ready to hand over</b>`
+    : `${left} tickets (${rs(left * PRICE)}) until handover at ${rs(HANDOVER_AT)}`;
 }
 
 /* ---------- network ---------- */
@@ -280,14 +303,19 @@ async function onScan(text) {
       const s = await tx.get(saleRef), c = await tx.get(ctrRef);
       if (s.exists()) return { dup: true, d: s.data() };
       const cd = c.exists() ? c.data() : { count: 0, batchNo: 1, openedAt: Date.now() };
+      if (cd.count >= LIMIT) return { full: true };
       tx.set(saleRef, { ticket, gate, counter: +num, counterId: counterId(), batchNo: cd.batchNo, at: serverTimestamp(), atLocal: Date.now() });
       tx.set(ctrRef, { gate, counter: +num, count: cd.count + 1, batchNo: cd.batchNo, openedAt: cd.openedAt || Date.now(), updatedAt: Date.now() });
       return { dup: false, count: cd.count + 1 };
     }), timeout(7000)]);
-    if (res.dup) {
+    if (res.full) {
+      show("amber", "!", "BATCH FULL", `This batch has reached <b>${rs(HANDOVER_AT)}</b>.<br>Tap <b>Close batch &amp; hand over</b> and give the cash to the treasurer, then sell this ticket.`);
+      lastCode = "";
+    } else if (res.dup) {
       show("bad", "✕", "ALREADY SOLD", `Ticket ${ticket} was sold at <b>${res.d.gate} · Counter ${res.d.counter}</b> at <b>${fmtTime(res.d.atLocal)}</b>.<br>Don't sell it again — use another ticket.`);
     } else {
-      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>`, 1800);
+      const extra = res.count >= LIMIT ? `<br><b style="font-size:20px">Batch full — hand over ${rs(HANDOVER_AT)} now</b>` : res.count >= WARN_AT ? `<br><b>${LIMIT - res.count} left before handover</b>` : "";
+      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>${extra}`, res.count >= WARN_AT ? 0 : 1800);
     }
   } catch (e) {
     show("amber", "!", "NOT RECORDED", `Ticket ${ticket} was <b>not</b> recorded — no connection.<br>Check mobile data and scan it again before handing it over.`);

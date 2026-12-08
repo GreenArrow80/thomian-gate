@@ -50,6 +50,16 @@
   tr.new td { animation: flash 3s ease-out; }
   @keyframes flash { from { background: #d1fae5; } to { background: transparent; } }
   .empty { color: #8a94ad; text-align: center; padding: 12px 0; }
+  .alerts { margin-top: 12px; }
+  .alert { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-radius: 12px; padding: 12px 14px; margin-top: 8px; font-size: 15px; }
+  .alert.due { background: #c0161c; color: #fff; animation: pulse 1.4s infinite; }
+  .alert.soon { background: #fff4e0; color: #8a4b00; border: 1px solid #f3c98b; }
+  .alert b { font-size: 17px; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(192,22,28,.22); } }
+  .bar { height: 6px; background: #e8ecf4; border-radius: 3px; margin-top: 4px; overflow: hidden; min-width: 60px; }
+  .bar div { height: 100%; background: var(--green); }
+  .bar.warn div { background: #d97706; } .bar.full div { background: #c0161c; }
+  tr.duerow td { background: #fdecec; }
   .mini { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
   .mini .card { margin: 0; text-align: center; }
   .mini b { display: block; font-size: 24px; color: var(--navy); font-family: "Playfair Display", Georgia, serif; }
@@ -78,6 +88,8 @@
     </div>
   </div>
 
+  <div class="alerts" id="alerts"></div>
+
   <div class="gates">
     <div class="gate"><div class="n" id="gN0">–</div><div class="a" id="gA0"></div><div class="l">Main</div></div>
     <div class="gate"><div class="n" id="gN1">–</div><div class="a" id="gA1"></div><div class="l">Nursery</div></div>
@@ -86,9 +98,9 @@
 
   <div class="card">
     <h2>Counters right now</h2>
-    <div class="note">Current batch = cash the seller is holding now.</div>
+    <div class="note">Current batch = cash the seller is holding now. Handover is due at Rs 250,000 (125 tickets).</div>
     <table>
-      <thead><tr><th>Counter</th><th>Batch</th><th class="r">Tickets</th><th class="r">Holding</th><th class="r">Sold total</th></tr></thead>
+      <thead><tr><th>Counter</th><th>Batch</th><th class="r">Holding / Rs 250,000</th><th class="r">Sold total</th></tr></thead>
       <tbody id="ctrs"></tbody>
     </table>
   </div>
@@ -115,6 +127,7 @@ import { initializeFirestore, collection, query, where, onSnapshot, getCountFrom
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const PRICE = 2000;
+const HANDOVER_AT = 250000, LIMIT = HANDOVER_AT / PRICE, WARN_AT = LIMIT - 10;   // 125 tickets per batch
 const COUNTER_FROM = 4001, COUNTER_TO = 5000;
 const COUNTERS = [["Main Gate", 4], ["Nursery Gate", 2], ["Pool Gate", 1]];
 const firebaseConfig = {
@@ -144,18 +157,25 @@ function render() {
     handed += b.amount; handedCnt += b.count;
     closedBy[b.counterId] = (closedBy[b.counterId] || 0) + b.count;
   }
-  let holding = 0, holdingCnt = 0, rows = "";
+  let holding = 0, holdingCnt = 0, rows = "", alerts = [];
   for (const [g, n] of COUNTERS) {
     gateSold[g] = 0;
     for (let i = 1; i <= n; i++) {
       const id = `${g.split(" ")[0]}-${i}`, c = counters[id] || { count: 0, batchNo: 1 };
       const sold = (closedBy[id] || 0) + c.count;
       holding += c.count * PRICE; holdingCnt += c.count; gateSold[g] += sold;
-      rows += `<tr><td>${short(g)} ${i}</td><td class="t">#${c.batchNo}${c.openedAt && c.count ? " · " + fmtT(c.openedAt) : ""}</td>
-        <td class="r">${c.count}</td><td class="r ${c.count ? "hot" : ""}">${rs(c.count * PRICE)}</td><td class="r">${sold}</td></tr>`;
+      const st = c.count >= LIMIT ? "full" : c.count >= WARN_AT ? "warn" : "";
+      if (st) alerts.push({ st, name: `${g} · Counter ${i}`, count: c.count, batchNo: c.batchNo });
+      rows += `<tr class="${st === "full" ? "duerow" : ""}"><td>${short(g)} ${i}</td><td class="t">#${c.batchNo}${c.openedAt && c.count ? " · " + fmtT(c.openedAt) : ""}</td>
+        <td class="r"><span class="${c.count ? "hot" : ""}" style="font-weight:700">${rs(c.count * PRICE)}</span> <span class="t">(${c.count})</span>
+        <div class="bar ${st}"><div style="width:${Math.min(100, c.count / LIMIT * 100)}%"></div></div></td><td class="r">${sold}</td></tr>`;
     }
   }
   $("ctrs").innerHTML = rows;
+  alerts.sort((a, b) => b.count - a.count);
+  $("alerts").innerHTML = alerts.map(a => a.st === "full"
+    ? `<div class="alert due"><span><b>HANDOVER DUE</b><br>${a.name} · Batch #${a.batchNo}</span><b>${rs(a.count * PRICE)}</b></div>`
+    : `<div class="alert soon"><span><b>Nearly due</b><br>${a.name} · ${LIMIT - a.count} tickets to go</span><b>${rs(a.count * PRICE)}</b></div>`).join("");
   const totCnt = handedCnt + holdingCnt;
   $("totAmt").textContent = rs(totCnt * PRICE); $("totCnt").textContent = totCnt.toLocaleString();
   $("handed").textContent = rs(handed); $("withS").textContent = rs(holding);
