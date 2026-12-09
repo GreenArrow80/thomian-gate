@@ -63,6 +63,9 @@
   td.r { text-align: right; font-weight: 700; color: var(--navy); }
   .pill { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .5px; padding: 2px 7px; border-radius: 6px; margin-top: 3px; }
   .pill.due { background: #fde8e8; color: #c0161c; } .pill.ok { background: #dcfce7; color: #0b5d3b; }
+  .readybox { background: #c0161c; color: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; text-align: center; animation: pulse 1.2s infinite; }
+  .readybox b { font-size: 18px; } .readybox .amt2 { font-size: 30px; font-weight: 800; font-family: "Playfair Display", Georgia, serif; color: #ffe08a; }
+  .pill.ready { background: #fff1d6; color: #8a4b00; }
   .empty { color: #8a94ad; text-align: center; padding: 8px 0; }
   /* overlays */
   .overlay { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -115,6 +118,7 @@
   </header>
   <main>
     <div id="warn" class="hidden"></div>
+    <div id="readyBox" class="readybox hidden"></div>
     <div class="batch">
       <div class="lbl" id="batchLbl">Current batch</div>
       <div class="row">
@@ -143,11 +147,11 @@
 
 <div id="confirm" class="overlay hidden">
   <div class="box">
-    <h3>Close this batch?</h3>
+    <h3 id="cHead">Hand over this batch?</h3>
     <div class="amt" id="cAmt"></div>
     <div class="cnt" id="cCnt"></div>
-    <p style="color:#5b6785;font-size:15px;margin:12px 0 0">Hand this cash to the treasurer. The count starts again from zero.<br><small>The batch goes to the treasurer as "handover due". You can keep selling straight away in a new batch.</small></p>
-    <div class="btns"><button class="big outline" id="cNo">Cancel</button><button class="big green" id="cYes">Close batch</button></div>
+    <p id="cNote" style="color:#5b6785;font-size:15px;margin:12px 0 0"></p>
+    <div class="btns"><button class="big outline" id="cNo">Cancel</button><button class="big green" id="cYes">Hand over</button></div>
   </div>
 </div>
 
@@ -211,7 +215,7 @@ $("changeBtn").onclick = async () => { await stopCam(); unsub(); $("scan").class
 function showSetup() { fillNums(); $("setup").classList.remove("hidden"); }
 
 /* ---------- live batch + history ---------- */
-let cur = { count: 0, batchNo: 1 }, subs = [];
+let cur = { count: 0, batchNo: 1 }, ready = [], subs = [];
 function unsub() { subs.forEach(u => u()); subs = []; }
 function showScan() {
   $("setup").classList.add("hidden"); $("scan").classList.remove("hidden");
@@ -221,15 +225,18 @@ function showScan() {
     cur = s.exists() ? s.data() : { count: 0, batchNo: 1 };
     $("bCount").textContent = cur.count.toLocaleString();
     $("bAmt").textContent = rs(cur.count * PRICE);
-    $("batchLbl").textContent = `Batch #${cur.batchNo}` + (cur.openedAt ? ` · since ${fmtTime(cur.openedAt)}` : "");
+    $("batchLbl").textContent = `Batch #${cur.batchNo}` + (cur.openedAt && cur.count ? ` · since ${fmtTime(cur.openedAt)}` : "");
     paintBatch();
   }, () => { $("batchLbl").textContent = "Can't reach the database"; }));
   subs.push(onSnapshot(query(collection(db, "batches"), where("counterId", "==", counterId())), s => {
     const rows = s.docs.map(d => d.data()).sort((a, b) => b.batchNo - a.batchNo);
+    ready = rows.filter(b => b.status === "ready").sort((a, b) => a.batchNo - b.batchNo);
+    const pill = b => b.status === "collected" ? `<span class="pill ok">COLLECTED ${b.collectedAtLocal ? fmtTime(b.collectedAtLocal) : ""}</span>`
+      : b.status === "ready" ? `<span class="pill ready">FULL — NOT HANDED OVER</span>` : `<span class="pill due">HANDOVER DUE</span>`;
     $("history").innerHTML = rows.length ? rows.map(b =>
-      `<tr><td>#${b.batchNo} · ${fmtDT(b.closedAtLocal)}</td><td>${b.count} tickets<br>${b.status === "collected"
-        ? `<span class="pill ok">COLLECTED ${b.collectedAtLocal ? fmtTime(b.collectedAtLocal) : ""}</span>` : `<span class="pill due">HANDOVER DUE</span>`}</td><td class="r">${rs(b.amount)}</td></tr>`).join("")
+      `<tr><td>#${b.batchNo} · ${fmtDT(b.closedAtLocal)}</td><td>${b.count} tickets<br>${pill(b)}</td><td class="r">${rs(b.amount)}</td></tr>`).join("")
       : `<tr><td class="empty">No batches closed yet</td></tr>`;
+    paintBatch();
   }));
 }
 
@@ -237,12 +244,18 @@ function paintBatch() {
   const c = cur.count, left = LIMIT - c;
   $("bProg").style.width = Math.min(100, c / LIMIT * 100) + "%";
   const box = document.querySelector(".batch");
-  box.classList.toggle("warn", c >= WARN_AT && c < LIMIT); box.classList.toggle("full", c >= LIMIT);
-  $("closeBtn").classList.toggle("due", c >= LIMIT);
-  $("closeBtn").classList.toggle("hidden", c < LIMIT); $("closeEarly").classList.toggle("hidden", c >= LIMIT || c === 0);
-  $("bTogo").innerHTML = c >= LIMIT ? `<b style="color:#fff">Rs 250,000 reached — tap CLOSE BATCH &amp; HAND OVER below</b>`
-    : c >= WARN_AT ? `<b style="color:#fff">Only ${left} ticket${left === 1 ? "" : "s"} left — get ready to hand over</b>`
-    : `${left} tickets (${rs(left * PRICE)}) until handover at ${rs(HANDOVER_AT)}`;
+  box.classList.toggle("warn", c >= WARN_AT); box.classList.remove("full");
+  $("bTogo").innerHTML = c >= WARN_AT ? `<b style="color:#fff">${left} ticket${left === 1 ? "" : "s"} left — this batch closes at ${rs(HANDOVER_AT)}</b>`
+    : `${left} tickets (${rs(left * PRICE)}) until this batch closes at ${rs(HANDOVER_AT)}`;
+  // full batches waiting to be handed over
+  $("readyBox").classList.toggle("hidden", !ready.length);
+  if (ready.length) {
+    const b = ready[0];
+    $("readyBox").innerHTML = `<b>Batch #${b.batchNo} is full</b><div class="amt2">${rs(b.amount)}</div>Tap <b>CLOSE BATCH &amp; HAND OVER</b> and give this cash to the treasurer.`
+      + (ready.length > 1 ? `<br><small>${ready.length - 1} more full batch${ready.length > 2 ? "es" : ""} also waiting</small>` : "");
+  }
+  $("closeBtn").classList.toggle("hidden", !ready.length); $("closeBtn").classList.toggle("due", !!ready.length);
+  $("closeEarly").classList.toggle("hidden", !!ready.length || c === 0);
 }
 
 /* ---------- network ---------- */
@@ -311,15 +324,24 @@ async function onScan(text) {
       const s = await tx.get(saleRef), c = await tx.get(ctrRef);
       if (s.exists()) return { dup: true, d: s.data() };
       const cd = c.exists() ? c.data() : { count: 0, batchNo: 1, openedAt: Date.now() };
-      tx.set(saleRef, { ticket, gate, counter: +num, counterId: counterId(), batchNo: cd.batchNo, at: serverTimestamp(), atLocal: Date.now() });
-      tx.set(ctrRef, { gate, counter: +num, count: cd.count + 1, batchNo: cd.batchNo, openedAt: cd.openedAt || Date.now(), updatedAt: Date.now() });
-      return { dup: false, count: cd.count + 1 };
+      const now = Date.now(), n = cd.count + 1;
+      tx.set(saleRef, { ticket, gate, counter: +num, counterId: counterId(), batchNo: cd.batchNo, at: serverTimestamp(), atLocal: now });
+      if (n >= LIMIT) {
+        // Batch is full at exactly Rs 250,000: it waits for handover, and the next sale starts a new batch.
+        tx.set(doc(db, "batches", `${counterId()}-${cd.batchNo}`), { gate, counter: +num, counterId: counterId(), batchNo: cd.batchNo, count: n, amount: n * PRICE,
+          openedAt: cd.openedAt || now, closedAt: serverTimestamp(), closedAtLocal: now, status: "ready" });
+        tx.set(ctrRef, { gate, counter: +num, count: 0, batchNo: cd.batchNo + 1, openedAt: now, updatedAt: now });
+        return { dup: false, count: n, full: true, batchNo: cd.batchNo };
+      }
+      tx.set(ctrRef, { gate, counter: +num, count: n, batchNo: cd.batchNo, openedAt: cd.openedAt || now, updatedAt: now });
+      return { dup: false, count: n };
     }), timeout(7000)]);
     if (res.dup) {
       show("bad", "✕", "ALREADY SOLD", `Ticket ${ticket} was sold at <b>${res.d.gate} · Counter ${res.d.counter}</b> at <b>${fmtTime(res.d.atLocal)}</b>.<br>Don't sell it again — use another ticket.`);
     } else {
-      const extra = res.count >= LIMIT ? `<br><b style="font-size:20px">Rs 250,000 reached — tap Close batch &amp; hand over</b>` : res.count >= WARN_AT ? `<br><b>${LIMIT - res.count} left before handover</b>` : "";
-      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>${extra}`, res.count === LIMIT ? 0 : 1800);
+      const extra = res.full ? `<br><b style="font-size:20px">Batch #${res.batchNo} is full — ${rs(HANDOVER_AT)}.<br>Tap Close batch &amp; hand over. Keep selling: the next ticket starts batch #${res.batchNo + 1}.</b>`
+        : res.count >= WARN_AT ? `<br><b>${LIMIT - res.count} left before this batch closes</b>` : "";
+      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>${extra}`, res.full ? 0 : 1800);
     }
   } catch (e) {
     show("amber", "!", "NOT RECORDED", `Ticket ${ticket} was <b>not</b> recorded — no connection.<br>Check mobile data and scan it again before handing it over.`);
@@ -328,30 +350,50 @@ async function onScan(text) {
 }
 
 /* ---------- close batch & hand over ---------- */
-$("closeBtn").onclick = () => {
-  if (!cur.count) { show("amber", "!", "NOTHING TO HAND OVER", "No tickets have been sold in this batch yet."); return; }
-  $("cAmt").textContent = rs(cur.count * PRICE);
-  $("cCnt").textContent = `${cur.count} tickets · Batch #${cur.batchNo}`;
+// Full batch (Rs 250,000): hand over the oldest one waiting.  Early close (end of day / shift): close the open batch as it is.
+let mode = null;
+function openConfirm(m) {
+  mode = m;
+  if (m === "ready") {
+    const b = ready[0];
+    $("cHead").textContent = "Hand over this batch?";
+    $("cAmt").textContent = rs(b.amount); $("cCnt").textContent = `${b.count} tickets · Batch #${b.batchNo}`;
+    $("cNote").innerHTML = "Give this cash to the treasurer now. It shows on the treasurer's dashboard as handover due.";
+  } else {
+    if (!cur.count) { show("amber", "!", "NOTHING TO HAND OVER", "No tickets have been sold in this batch yet."); return; }
+    $("cHead").textContent = "Close this batch early?";
+    $("cAmt").textContent = rs(cur.count * PRICE); $("cCnt").textContent = `${cur.count} tickets · Batch #${cur.batchNo}`;
+    $("cNote").innerHTML = "Only at the end of the day or the end of your shift. Give this cash to the treasurer now.";
+  }
   $("confirm").classList.remove("hidden");
-};
-$("closeEarly").onclick = e => { e.preventDefault(); $("closeBtn").onclick(); };
+}
+$("closeBtn").onclick = () => { if (ready.length) openConfirm("ready"); };
+$("closeEarly").onclick = e => { e.preventDefault(); openConfirm("early"); };
 $("cNo").onclick = () => $("confirm").classList.add("hidden");
 $("cYes").onclick = async () => {
   $("cYes").disabled = true;
   const ctrRef = doc(db, "counters", counterId());
   try {
     const b = await Promise.race([runTransaction(db, async tx => {
+      const now = Date.now();
+      if (mode === "ready") {
+        const ref = doc(db, "batches", `${counterId()}-${ready[0].batchNo}`);
+        const s = await tx.get(ref);
+        if (!s.exists() || s.data().status !== "ready") return null;
+        const d = { ...s.data(), status: "due", handedAtLocal: now };
+        tx.set(ref, d); return d;
+      }
       const c = await tx.get(ctrRef);
       if (!c.exists() || !c.data().count) return null;
-      const d = c.data(), closed = Date.now();
+      const d = c.data();
       const batch = { gate, counter: +num, counterId: counterId(), batchNo: d.batchNo, count: d.count, amount: d.count * PRICE,
-                      openedAt: d.openedAt || closed, closedAt: serverTimestamp(), closedAtLocal: closed, status: "due" };
+                      openedAt: d.openedAt || now, closedAt: serverTimestamp(), closedAtLocal: now, status: "due", handedAtLocal: now };
       tx.set(doc(db, "batches", `${counterId()}-${d.batchNo}`), batch);
-      tx.set(ctrRef, { gate, counter: +num, count: 0, batchNo: d.batchNo + 1, openedAt: closed, updatedAt: closed });
+      tx.set(ctrRef, { gate, counter: +num, count: 0, batchNo: d.batchNo + 1, openedAt: now, updatedAt: now });
       return batch;
     }), timeout(8000)]);
     $("confirm").classList.add("hidden");
-    if (!b) { show("amber", "!", "NOTHING TO HAND OVER", "This batch is already empty."); return; }
+    if (!b) { show("amber", "!", "NOTHING TO HAND OVER", "This batch has already been handed over."); return; }
     $("rcWho").textContent = `${gate} · Counter ${num}`;
     $("rcAmt").textContent = rs(b.amount);
     $("rcCnt").textContent = `${b.count} tickets · Batch #${b.batchNo}`;
@@ -359,7 +401,7 @@ $("cYes").onclick = async () => {
     $("receipt").classList.remove("hidden");
   } catch (e) {
     $("confirm").classList.add("hidden");
-    show("amber", "!", "NOT CLOSED", "The batch couldn't be closed — no connection. Check mobile data and try again.");
+    show("amber", "!", "NOT HANDED OVER", "Couldn't save — no connection. Check mobile data and try again.");
   } finally { $("cYes").disabled = false; }
 };
 $("rcOk").onclick = () => $("receipt").classList.add("hidden");
