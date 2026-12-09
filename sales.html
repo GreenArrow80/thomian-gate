@@ -128,7 +128,10 @@ import { initializeFirestore, collection, query, where, onSnapshot, getCountFrom
 
 const PRICE = 2000;
 const HANDOVER_AT = 250000, LIMIT = HANDOVER_AT / PRICE, WARN_AT = LIMIT - 10;   // 125 tickets per batch
-const COUNTER_FROM = 4001, COUNTER_TO = 5000;
+// Pre-sold tickets (scan-2 only). Every other ticket 1-5000 is counter stock (scan-1 at a counter, then scan-2).
+const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
+const isCounter = n => n >= 1 && n <= 5000 && !PRESOLD.some(([a, b]) => n >= a && n <= b);
+const COUNTER_STOCK = 5000 - PRESOLD.reduce((t, [a, b]) => t + b - a + 1, 0);
 const COUNTERS = [["Main Gate", 4], ["Nursery Gate", 2], ["Pool Gate", 1]];
 const firebaseConfig = {
   apiKey: "AIzaSyBG9tEhWcZ1qmjIORYnhZiKQpPXLtlvYOg",
@@ -180,7 +183,7 @@ function render() {
   $("totAmt").textContent = rs(totCnt * PRICE); $("totCnt").textContent = totCnt.toLocaleString();
   $("handed").textContent = rs(handed); $("withS").textContent = rs(holding);
   COUNTERS.forEach(([g], i) => { $("gN" + i).textContent = gateSold[g].toLocaleString(); $("gA" + i).textContent = rs(gateSold[g] * PRICE); });
-  $("stock").textContent = Math.max(0, COUNTER_TO - COUNTER_FROM + 1 - totCnt).toLocaleString();
+  $("stock").textContent = Math.max(0, COUNTER_STOCK - totCnt).toLocaleString();
 
   const list = [...batches].sort((a, b) => b.closedAtLocal - a.closedAtLocal);
   $("hand").innerHTML = list.length ? list.map(b => {
@@ -200,7 +203,7 @@ const pad = n => String(n).padStart(5, "0");
 async function entered() {
   if (document.hidden) return;
   try {
-    const c = await getCountFromServer(query(collection(db, "scans"), where("ticket", ">=", pad(COUNTER_FROM)), where("ticket", "<=", pad(COUNTER_TO))));
+    const c = await getCountFromServer(query(collection(db, "scans"), where("counter", "==", true)));
     $("entered").textContent = c.data().count.toLocaleString();
   } catch (e) {}
 }

@@ -170,7 +170,10 @@ const PRICE = 2000;                          // Rs per ticket
 const HANDOVER_AT = 250000;                  // hand over cash when a batch reaches this amount
 const LIMIT = HANDOVER_AT / PRICE;           // = 125 tickets per batch
 const WARN_AT = LIMIT - 10;                  // early warning 10 tickets before
-const COUNTER_FROM = 4001, COUNTER_TO = 5000;   // ticket numbers kept for counter sales
+// Pre-sold tickets (scan-2 only). Every other ticket 1-5000 is counter stock (scan-1 at a counter, then scan-2).
+const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
+const isCounter = n => n >= 1 && n <= 5000 && !PRESOLD.some(([a, b]) => n >= a && n <= b);
+const COUNTER_STOCK = 5000 - PRESOLD.reduce((t, [a, b]) => t + b - a + 1, 0);
 const firebaseConfig = {
   apiKey: "AIzaSyBG9tEhWcZ1qmjIORYnhZiKQpPXLtlvYOg",
   authDomain: "thomian-fair-2026.firebaseapp.com",
@@ -294,7 +297,7 @@ async function onScan(text) {
     show("bad", "✕", "NOT VALID", "This is not one of our tickets. Do not sell it."); return;
   }
   const ticket = m[1], n = +ticket;
-  if (n < COUNTER_FROM || n > COUNTER_TO) {
+  if (!isCounter(n)) {
     show("bad", "✕", "NOT COUNTER STOCK", `Ticket ${ticket} is a pre-purchased ticket, not one for selling here.<br>Do not sell it — call the supervisor.`); return;
   }
   const saleRef = doc(db, "sales", code), ctrRef = doc(db, "counters", counterId());

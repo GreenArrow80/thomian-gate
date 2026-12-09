@@ -125,8 +125,10 @@ const firebaseConfig = {
   appId: "1:421863546706:web:ac193fa6be2865a283648b"
 };
 /* ==================================================================================== */
-// Tickets kept for sale at the gate counters: these must be scanned at a counter (scan-1) before entry.
-const COUNTER_FROM = 4001, COUNTER_TO = 5000;
+// Pre-sold tickets (scan-2 only). Every other ticket 1-5000 is counter stock (scan-1 at a counter, then scan-2).
+const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
+const isCounter = n => n >= 1 && n <= 5000 && !PRESOLD.some(([a, b]) => n >= a && n <= b);
+const COUNTER_STOCK = 5000 - PRESOLD.reduce((t, [a, b]) => t + b - a + 1, 0);
 
 // Fingerprints of the 5,000 valid ticket codes (SHA-256, first 12 hex chars).
 // The real codes are NOT stored in this page, so the page can't be used to make tickets.
@@ -231,12 +233,12 @@ async function onScan(text) {
     const ref = doc(db, "scans", code);
     const res = await Promise.race([
       runTransaction(db, async (tx) => {
-        const counterStock = +ticket >= COUNTER_FROM && +ticket <= COUNTER_TO;
+        const counterStock = isCounter(+ticket);
         const sale = counterStock ? await tx.get(doc(db, "sales", code)) : null;
         const snap = await tx.get(ref);
         if (snap.exists()) return { dup: true, d: snap.data() };
         if (counterStock && !sale.exists()) return { unsold: true };
-        tx.set(ref, { ticket, gate, scanner: +num, at: serverTimestamp(), atLocal: Date.now() });
+        tx.set(ref, { ticket, gate, scanner: +num, counter: counterStock, at: serverTimestamp(), atLocal: Date.now() });
         return { dup: false };
       }),
       timeout(7000)
