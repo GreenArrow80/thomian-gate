@@ -1,11 +1,11 @@
 {
   "id": "./sales.html",
-  "name": "Thomian Fair 2026 Counter Sales",
-  "short_name": "Counter Sales",
+  "name": "Thomian Fair 2026 Treasurer Dashboard",
+  "short_name": "Treasurer",
   "start_url": "./sales.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b5d3b",
+  "background_color": "#ffffff",
   "theme_color": "#0b5d3b",
   "icons": [
     {
