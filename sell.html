@@ -61,6 +61,8 @@
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   td { padding: 8px 2px; border-top: 1px solid var(--line); }
   td.r { text-align: right; font-weight: 700; color: var(--navy); }
+  .pill { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .5px; padding: 2px 7px; border-radius: 6px; margin-top: 3px; }
+  .pill.due { background: #fde8e8; color: #c0161c; } .pill.ok { background: #dcfce7; color: #0b5d3b; }
   .empty { color: #8a94ad; text-align: center; padding: 8px 0; }
   /* overlays */
   .overlay { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -124,7 +126,8 @@
     </div>
     <div id="reader"></div>
     <button class="big green" id="startBtn">START CAMERA</button>
-    <button class="big outline" id="closeBtn">CLOSE BATCH &amp; HAND OVER</button>
+    <button class="big outline hidden" id="closeBtn">CLOSE BATCH &amp; HAND OVER</button>
+    <div style="text-align:center;margin-top:14px"><a href="#" id="closeEarly" class="hidden" style="color:#5b6785;font-size:14px">Close batch early (end of day only)</a></div>
     <div class="card">
       <h2>Handovers from this counter</h2>
       <table><tbody id="history"><tr><td class="empty">No batches closed yet</td></tr></tbody></table>
@@ -143,7 +146,7 @@
     <h3>Close this batch?</h3>
     <div class="amt" id="cAmt"></div>
     <div class="cnt" id="cCnt"></div>
-    <p style="color:#5b6785;font-size:15px;margin:12px 0 0">Hand this cash to the treasurer. The count starts again from zero.<br><small>Batches are handed over at Rs 250,000. Close early only at the end of the day or when told by the treasurer.</small></p>
+    <p style="color:#5b6785;font-size:15px;margin:12px 0 0">Hand this cash to the treasurer. The count starts again from zero.<br><small>The batch goes to the treasurer as "handover due". You can keep selling straight away in a new batch.</small></p>
     <div class="btns"><button class="big outline" id="cNo">Cancel</button><button class="big green" id="cYes">Close batch</button></div>
   </div>
 </div>
@@ -155,7 +158,7 @@
     <div class="amt" id="rcAmt"></div>
     <div class="cnt" id="rcCnt"></div>
     <div class="meta" id="rcMeta"></div>
-    <button class="big green" id="rcOk" style="margin-top:18px">DONE — START NEW BATCH</button>
+    <button class="big green" id="rcOk" style="margin-top:18px">DONE — CONTINUE SELLING</button>
   </div>
 </div>
 
@@ -224,7 +227,8 @@ function showScan() {
   subs.push(onSnapshot(query(collection(db, "batches"), where("counterId", "==", counterId())), s => {
     const rows = s.docs.map(d => d.data()).sort((a, b) => b.batchNo - a.batchNo);
     $("history").innerHTML = rows.length ? rows.map(b =>
-      `<tr><td>#${b.batchNo} · ${fmtDT(b.closedAtLocal)}</td><td>${b.count} tickets</td><td class="r">${rs(b.amount)}</td></tr>`).join("")
+      `<tr><td>#${b.batchNo} · ${fmtDT(b.closedAtLocal)}</td><td>${b.count} tickets<br>${b.status === "collected"
+        ? `<span class="pill ok">COLLECTED ${b.collectedAtLocal ? fmtTime(b.collectedAtLocal) : ""}</span>` : `<span class="pill due">HANDOVER DUE</span>`}</td><td class="r">${rs(b.amount)}</td></tr>`).join("")
       : `<tr><td class="empty">No batches closed yet</td></tr>`;
   }));
 }
@@ -235,7 +239,8 @@ function paintBatch() {
   const box = document.querySelector(".batch");
   box.classList.toggle("warn", c >= WARN_AT && c < LIMIT); box.classList.toggle("full", c >= LIMIT);
   $("closeBtn").classList.toggle("due", c >= LIMIT);
-  $("bTogo").innerHTML = c >= LIMIT ? `<b style="color:#fff">BATCH FULL — hand over ${rs(HANDOVER_AT)} now</b>`
+  $("closeBtn").classList.toggle("hidden", c < LIMIT); $("closeEarly").classList.toggle("hidden", c >= LIMIT || c === 0);
+  $("bTogo").innerHTML = c >= LIMIT ? `<b style="color:#fff">Rs 250,000 reached — tap CLOSE BATCH &amp; HAND OVER below</b>`
     : c >= WARN_AT ? `<b style="color:#fff">Only ${left} ticket${left === 1 ? "" : "s"} left — get ready to hand over</b>`
     : `${left} tickets (${rs(left * PRICE)}) until handover at ${rs(HANDOVER_AT)}`;
 }
@@ -306,19 +311,15 @@ async function onScan(text) {
       const s = await tx.get(saleRef), c = await tx.get(ctrRef);
       if (s.exists()) return { dup: true, d: s.data() };
       const cd = c.exists() ? c.data() : { count: 0, batchNo: 1, openedAt: Date.now() };
-      if (cd.count >= LIMIT) return { full: true };
       tx.set(saleRef, { ticket, gate, counter: +num, counterId: counterId(), batchNo: cd.batchNo, at: serverTimestamp(), atLocal: Date.now() });
       tx.set(ctrRef, { gate, counter: +num, count: cd.count + 1, batchNo: cd.batchNo, openedAt: cd.openedAt || Date.now(), updatedAt: Date.now() });
       return { dup: false, count: cd.count + 1 };
     }), timeout(7000)]);
-    if (res.full) {
-      show("amber", "!", "BATCH FULL", `This batch has reached <b>${rs(HANDOVER_AT)}</b>.<br>Tap <b>Close batch &amp; hand over</b> and give the cash to the treasurer, then sell this ticket.`);
-      lastCode = "";
-    } else if (res.dup) {
+    if (res.dup) {
       show("bad", "✕", "ALREADY SOLD", `Ticket ${ticket} was sold at <b>${res.d.gate} · Counter ${res.d.counter}</b> at <b>${fmtTime(res.d.atLocal)}</b>.<br>Don't sell it again — use another ticket.`);
     } else {
-      const extra = res.count >= LIMIT ? `<br><b style="font-size:20px">Batch full — hand over ${rs(HANDOVER_AT)} now</b>` : res.count >= WARN_AT ? `<br><b>${LIMIT - res.count} left before handover</b>` : "";
-      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>${extra}`, res.count >= WARN_AT ? 0 : 1800);
+      const extra = res.count >= LIMIT ? `<br><b style="font-size:20px">Rs 250,000 reached — tap Close batch &amp; hand over</b>` : res.count >= WARN_AT ? `<br><b>${LIMIT - res.count} left before handover</b>` : "";
+      show("ok", "✓", "SOLD", `Ticket ${ticket}<br>Collect <b>${rs(PRICE)}</b><br><span style="font-size:16px;opacity:.9">This batch: ${res.count} tickets · ${rs(res.count * PRICE)}</span>${extra}`, res.count === LIMIT ? 0 : 1800);
     }
   } catch (e) {
     show("amber", "!", "NOT RECORDED", `Ticket ${ticket} was <b>not</b> recorded — no connection.<br>Check mobile data and scan it again before handing it over.`);
@@ -333,6 +334,7 @@ $("closeBtn").onclick = () => {
   $("cCnt").textContent = `${cur.count} tickets · Batch #${cur.batchNo}`;
   $("confirm").classList.remove("hidden");
 };
+$("closeEarly").onclick = e => { e.preventDefault(); $("closeBtn").onclick(); };
 $("cNo").onclick = () => $("confirm").classList.add("hidden");
 $("cYes").onclick = async () => {
   $("cYes").disabled = true;
@@ -343,7 +345,7 @@ $("cYes").onclick = async () => {
       if (!c.exists() || !c.data().count) return null;
       const d = c.data(), closed = Date.now();
       const batch = { gate, counter: +num, counterId: counterId(), batchNo: d.batchNo, count: d.count, amount: d.count * PRICE,
-                      openedAt: d.openedAt || closed, closedAt: serverTimestamp(), closedAtLocal: closed };
+                      openedAt: d.openedAt || closed, closedAt: serverTimestamp(), closedAtLocal: closed, status: "due" };
       tx.set(doc(db, "batches", `${counterId()}-${d.batchNo}`), batch);
       tx.set(ctrRef, { gate, counter: +num, count: 0, batchNo: d.batchNo + 1, openedAt: closed, updatedAt: closed });
       return batch;
@@ -353,7 +355,7 @@ $("cYes").onclick = async () => {
     $("rcWho").textContent = `${gate} · Counter ${num}`;
     $("rcAmt").textContent = rs(b.amount);
     $("rcCnt").textContent = `${b.count} tickets · Batch #${b.batchNo}`;
-    $("rcMeta").innerHTML = `${fmtTime(b.openedAt)} – ${fmtTime(b.closedAtLocal)}, ${new Date(b.closedAtLocal).toLocaleDateString([], { day: "numeric", month: "short" })}<br>Show this screen to the treasurer with the cash.`;
+    $("rcMeta").innerHTML = `${fmtTime(b.openedAt)} – ${fmtTime(b.closedAtLocal)}, ${new Date(b.closedAtLocal).toLocaleDateString([], { day: "numeric", month: "short" })}<br><b>Handover due</b> — give this cash to the treasurer. It shows on the treasurer's dashboard until they mark it collected.`;
     $("receipt").classList.remove("hidden");
   } catch (e) {
     $("confirm").classList.add("hidden");

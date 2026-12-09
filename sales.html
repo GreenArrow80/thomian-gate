@@ -33,6 +33,28 @@
   .split div { background: rgba(255,255,255,.12); border-radius: 10px; padding: 8px; }
   .split b { display: block; font-size: 20px; font-family: "Playfair Display", Georgia, serif; }
   .split span { font-size: 12px; color: #cfe8dc; }
+  .split3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .split3 div { background: rgba(255,255,255,.12); border-radius: 10px; padding: 8px 4px; }
+  .split3 b { display: block; font-size: 17px; font-family: "Playfair Display", Georgia, serif; }
+  .split3 span { font-size: 11px; color: #cfe8dc; }
+  .duehead { font-size: 13px; color: #8a1c1c; margin: 4px 2px 0; }
+  .alert .act { flex: none; text-align: right; }
+  .alert .act button { margin-top: 6px; background: #fff; color: #c0161c; border: 0; border-radius: 8px; padding: 9px 12px; font-weight: 800; font-size: 14px; }
+  .alert.full { background: #fff4e0; color: #8a4b00; border: 1px solid #f3c98b; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .4px; padding: 3px 7px; border-radius: 6px; white-space: nowrap; }
+  .pill.due { background: #fde8e8; color: #c0161c; } .pill.ok { background: #dcfce7; color: #0b5d3b; }
+  a.undo { display: block; font-size: 11px; color: #5b6785; margin-top: 3px; }
+  .ov { position: fixed; inset: 0; background: rgba(0,22,72,.85); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 20; }
+  .ov.hidden { display: none; }
+  .ov .box { background: #fff; border-radius: 16px; padding: 20px; width: 100%; max-width: 400px; text-align: center; }
+  .ov h3 { margin: 0 0 6px; color: var(--navy); font-family: "Playfair Display", Georgia, serif; font-size: 22px; }
+  .ov .who { font-weight: 700; font-size: 17px; }
+  .ov .amt { font-size: 38px; font-weight: 800; color: var(--green); font-family: "Playfair Display", Georgia, serif; margin: 6px 0 2px; }
+  .ov .cnt { color: var(--muted); }
+  .ov p { color: var(--muted); font-size: 14px; }
+  .ov .btns { display: flex; gap: 10px; margin-top: 12px; }
+  .btn { flex: 1; padding: 14px; border: 0; border-radius: 10px; background: var(--green); color: #fff; font-weight: 800; font-size: 16px; }
+  .btn.ghost { background: #fff; color: var(--green); border: 2px solid var(--green); }
   .gates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
   .gate { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--green); border-radius: 12px; padding: 10px 6px; text-align: center; }
   .gate .n { font-size: 24px; font-weight: 800; color: var(--navy); font-family: "Playfair Display", Georgia, serif; }
@@ -82,13 +104,17 @@
   <div class="card total">
     <div class="rs" id="totAmt">–</div>
     <div class="l"><span id="totCnt">–</span> tickets sold at counters (Rs 2,000 each)</div>
-    <div class="split">
-      <div><b id="handed">–</b><span>handed to treasurer</span></div>
-      <div><b id="withS">–</b><span>with sellers now</span></div>
+    <div class="split3">
+      <div><b id="handed">–</b><span>collected by treasurer</span></div>
+      <div><b id="awaiting">–</b><span>handover due</span></div>
+      <div><b id="withS">–</b><span>in open batches</span></div>
     </div>
   </div>
 
-  <div class="alerts" id="alerts"></div>
+  <div class="alerts">
+    <div id="dueHead" class="duehead hidden">Handovers due — tap <b>Mark collected</b> when you receive the cash</div>
+    <div id="alerts"></div>
+  </div>
 
   <div class="gates">
     <div class="gate"><div class="n" id="gN0">–</div><div class="a" id="gA0"></div><div class="l">Main</div></div>
@@ -98,7 +124,7 @@
 
   <div class="card">
     <h2>Counters right now</h2>
-    <div class="note">Current batch = cash the seller is holding now. Handover is due at Rs 250,000 (125 tickets).</div>
+    <div class="note">Current batch = cash the seller is holding now. Sellers close a batch at Rs 250,000 (125 tickets).</div>
     <table>
       <thead><tr><th>Counter</th><th>Batch</th><th class="r">Holding / Rs 250,000</th><th class="r">Sold total</th></tr></thead>
       <tbody id="ctrs"></tbody>
@@ -106,10 +132,10 @@
   </div>
 
   <div class="card">
-    <h2>Cash handovers</h2>
-    <div class="note">Each row is a batch closed by a seller. Check the cash against the amount.</div>
+    <h2>All handovers</h2>
+    <div class="note">Every batch closed by a seller, newest first.</div>
     <table>
-      <thead><tr><th>Closed</th><th>Counter</th><th class="r">Tickets</th><th class="r">Amount</th></tr></thead>
+      <thead><tr><th>Closed</th><th>Gate · counter · batch</th><th class="r">Amount</th><th class="r">Status</th></tr></thead>
       <tbody id="hand"><tr><td class="empty" colspan="4">No handovers yet</td></tr></tbody>
     </table>
   </div>
@@ -121,9 +147,21 @@
   <div class="motto">ESTO PERPETUA</div>
 </main>
 
+<div id="mc" class="ov hidden">
+  <div class="box">
+    <h3 id="mcTitle">Mark as collected?</h3>
+    <div class="who" id="mcWho"></div>
+    <div class="amt" id="mcAmt"></div>
+    <div class="cnt" id="mcCnt"></div>
+    <p id="mcNote">Only confirm once you have counted the cash.</p>
+    <div class="btns"><button class="btn ghost" id="mcNo">Cancel</button><button class="btn" id="mcYes">Mark collected</button></div>
+    <div id="mcErr" class="hidden" style="color:#c0161c;font-size:14px;margin-top:10px"></div>
+  </div>
+</div>
+
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { initializeFirestore, collection, query, where, onSnapshot, getCountFromServer }
+import { initializeFirestore, collection, query, where, onSnapshot, getCountFromServer, doc, updateDoc, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const PRICE = 2000;
@@ -155,9 +193,10 @@ function bad() { $("dot").className = "dot off"; $("status").textContent = "Can'
 
 function render() {
   const closedBy = {}, gateSold = {}, gateAmt = {};
-  let handed = 0, handedCnt = 0;
+  let handed = 0, awaiting = 0, closedCnt = 0;
   for (const b of batches) {
-    handed += b.amount; handedCnt += b.count;
+    if (b.status === "collected") handed += b.amount; else awaiting += b.amount;
+    closedCnt += b.count;
     closedBy[b.counterId] = (closedBy[b.counterId] || 0) + b.count;
   }
   let holding = 0, holdingCnt = 0, rows = "", alerts = [];
@@ -168,31 +207,65 @@ function render() {
       const sold = (closedBy[id] || 0) + c.count;
       holding += c.count * PRICE; holdingCnt += c.count; gateSold[g] += sold;
       const st = c.count >= LIMIT ? "full" : c.count >= WARN_AT ? "warn" : "";
-      if (st) alerts.push({ st, name: `${g} · Counter ${i}`, count: c.count, batchNo: c.batchNo });
+      if (st === "full") alerts.push({ name: `${g} · Counter ${i}`, count: c.count, batchNo: c.batchNo });
       rows += `<tr class="${st === "full" ? "duerow" : ""}"><td>${short(g)} ${i}</td><td class="t">#${c.batchNo}${c.openedAt && c.count ? " · " + fmtT(c.openedAt) : ""}</td>
         <td class="r"><span class="${c.count ? "hot" : ""}" style="font-weight:700">${rs(c.count * PRICE)}</span> <span class="t">(${c.count})</span>
         <div class="bar ${st}"><div style="width:${Math.min(100, c.count / LIMIT * 100)}%"></div></div></td><td class="r">${sold}</td></tr>`;
     }
   }
   $("ctrs").innerHTML = rows;
-  alerts.sort((a, b) => b.count - a.count);
-  $("alerts").innerHTML = alerts.map(a => a.st === "full"
-    ? `<div class="alert due"><span><b>HANDOVER DUE</b><br>${a.name} · Batch #${a.batchNo}</span><b>${rs(a.count * PRICE)}</b></div>`
-    : `<div class="alert soon"><span><b>Nearly due</b><br>${a.name} · ${LIMIT - a.count} tickets to go</span><b>${rs(a.count * PRICE)}</b></div>`).join("");
-  const totCnt = handedCnt + holdingCnt;
+  const due = batches.filter(b => b.status !== "collected").sort((a, b) => a.closedAtLocal - b.closedAtLocal);
+  $("dueHead").classList.toggle("hidden", !due.length);
+  $("alerts").innerHTML = due.map(b =>
+      `<div class="alert due"><span><b>HANDOVER DUE</b><br>${esc(b.gate)} · Counter ${esc(b.counter)} · Batch #${esc(b.batchNo)}<br><small>${esc(b.count)} tickets · closed ${fmtT(b.closedAtLocal)}</small></span>
+       <span class="act"><b>${rs(+b.amount || 0)}</b><br><button data-id="${esc(b.counterId)}-${esc(b.batchNo)}" data-act="collect">Mark collected</button></span></div>`).join("")
+    + alerts.map(a => `<div class="alert full"><span><b>Rs 250,000 reached — not closed yet</b><br>${a.name} · Batch #${a.batchNo}</span><b>${rs(a.count * PRICE)}</b></div>`).join("");
+  const totCnt = closedCnt + holdingCnt;
   $("totAmt").textContent = rs(totCnt * PRICE); $("totCnt").textContent = totCnt.toLocaleString();
-  $("handed").textContent = rs(handed); $("withS").textContent = rs(holding);
+  $("handed").textContent = rs(handed); $("awaiting").textContent = rs(awaiting); $("withS").textContent = rs(holding);
   COUNTERS.forEach(([g], i) => { $("gN" + i).textContent = gateSold[g].toLocaleString(); $("gA" + i).textContent = rs(gateSold[g] * PRICE); });
   $("stock").textContent = Math.max(0, COUNTER_STOCK - totCnt).toLocaleString();
 
   const list = [...batches].sort((a, b) => b.closedAtLocal - a.closedAtLocal);
   $("hand").innerHTML = list.length ? list.map(b => {
     const key = b.counterId + "-" + b.batchNo, isNew = seenBatches && !seenBatches.has(key);
-    return `<tr class="${isNew ? "new" : ""}"><td class="t">${fmtDT(b.closedAtLocal)}</td><td>${esc(short(b.gate))} ${esc(b.counter)} · #${esc(b.batchNo)}</td>
-      <td class="r">${esc(b.count)}</td><td class="r amt">${rs(+b.amount || 0)}</td></tr>`;
+    const done = b.status === "collected";
+    return `<tr class="${isNew ? "new" : ""}"><td class="t">${fmtDT(b.closedAtLocal)}</td><td>${esc(short(b.gate))} ${esc(b.counter)} · #${esc(b.batchNo)}<br><span class="t">${esc(b.count)} tickets</span></td>
+      <td class="r amt">${rs(+b.amount || 0)}</td>
+      <td class="r">${done ? `<span class="pill ok">COLLECTED ${b.collectedAtLocal ? fmtT(b.collectedAtLocal) : ""}</span><a href="#" class="undo" data-id="${esc(key)}" data-act="undo">undo</a>`
+                           : `<span class="pill due">DUE</span>`}</td></tr>`;
   }).join("") : `<tr><td class="empty" colspan="4">No handovers yet</td></tr>`;
   seenBatches = new Set(batches.map(b => b.counterId + "-" + b.batchNo));
 }
+
+/* ---------- mark collected / undo ---------- */
+let pending = null;
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-act]"); if (!t) return;
+  e.preventDefault();
+  const b = batches.find(x => `${x.counterId}-${x.batchNo}` === t.dataset.id); if (!b) return;
+  pending = { b, act: t.dataset.act };
+  const undo = pending.act === "undo";
+  $("mcTitle").textContent = undo ? "Undo — mark as due again?" : "Mark as collected?";
+  $("mcWho").textContent = `${b.gate} · Counter ${b.counter} · Batch #${b.batchNo}`;
+  $("mcAmt").textContent = rs(+b.amount || 0); $("mcCnt").textContent = `${b.count} tickets`;
+  $("mcNote").textContent = undo ? "Use this only if it was marked collected by mistake." : "Only confirm once you have counted the cash.";
+  $("mcYes").textContent = undo ? "Mark as due" : "Mark collected";
+  $("mcErr").classList.add("hidden"); $("mc").classList.remove("hidden");
+});
+$("mcNo").onclick = () => $("mc").classList.add("hidden");
+$("mcYes").onclick = async () => {
+  if (!pending) return;
+  const { b, act } = pending; $("mcYes").disabled = true;
+  try {
+    const ref = doc(db, "batches", `${b.counterId}-${b.batchNo}`);
+    await updateDoc(ref, act === "undo" ? { status: "due", collectedAt: null, collectedAtLocal: null }
+                                       : { status: "collected", collectedAt: serverTimestamp(), collectedAtLocal: Date.now() });
+    $("mc").classList.add("hidden");
+  } catch (e) {
+    $("mcErr").textContent = "Couldn't save — check the internet connection and try again."; $("mcErr").classList.remove("hidden");
+  } finally { $("mcYes").disabled = false; }
+};
 
 onSnapshot(collection(db, "counters"), s => { counters = {}; s.docs.forEach(d => counters[d.id] = d.data()); render(); ok(); }, bad);
 onSnapshot(collection(db, "batches"), s => { batches = s.docs.map(d => d.data()); render(); ok(); }, bad);
