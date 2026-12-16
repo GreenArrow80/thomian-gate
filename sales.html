@@ -58,8 +58,8 @@
   .btn.ghost { background: #fff; color: var(--green); border: 2px solid var(--green); }
   .gates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
   .gate { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--green); border-radius: 12px; padding: 10px 6px; text-align: center; }
-  .gate .n { font-size: 24px; font-weight: 800; color: var(--navy); font-family: "Playfair Display", Georgia, serif; }
-  .gate .a { font-size: 13px; color: var(--green); font-weight: 700; }
+  .gate .n { font-size: 17px; white-space: nowrap; font-weight: 800; color: var(--navy); font-family: "Playfair Display", Georgia, serif; }
+  .gate .a { font-size: 11px; color: var(--green); font-weight: 700; }
   .gate .l { color: var(--muted); font-size: 11px; margin-top: 2px; text-transform: uppercase; letter-spacing: .8px; font-weight: 600; }
   h2 { font-size: 13px; color: var(--navy); margin: 0 0 6px; text-transform: uppercase; letter-spacing: 1.2px; }
   .note { font-size: 12px; color: var(--muted); margin: -2px 0 6px; }
@@ -104,7 +104,7 @@
 
   <div class="card total">
     <div class="rs" id="totAmt">–</div>
-    <div class="l"><span id="totCnt">–</span> tickets sold at counters (Rs 2,000 each)</div>
+    <div class="l">sold at counters: <span id="totCnt">–</span></div>
     <div class="split3">
       <div><b id="handed">–</b><span>collected by treasurer</span></div>
       <div><b id="awaiting">–</b><span>handover due</span></div>
@@ -125,9 +125,9 @@
 
   <div class="card">
     <h2>Counters right now</h2>
-    <div class="note">Current batch = cash the seller is holding now. Each batch closes automatically at Rs 250,000 (125 tickets).</div>
+    <div class="note">Current batch = cash the seller is holding now. Each batch closes automatically at Rs 250,000 (tickets and token books together) and is never more than that.</div>
     <table>
-      <thead><tr><th>Counter</th><th>Batch</th><th class="r">Holding / Rs 250,000</th><th class="r">Sold total</th></tr></thead>
+      <thead><tr><th>Counter</th><th>Batch</th><th class="r">Holding / Rs 250,000</th><th class="r">Sold total (Rs)</th></tr></thead>
       <tbody id="ctrs"></tbody>
     </table>
   </div>
@@ -165,8 +165,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { initializeFirestore, collection, query, where, onSnapshot, getCountFromServer, doc, updateDoc, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-const PRICE = 2000;
-const HANDOVER_AT = 250000, LIMIT = HANDOVER_AT / PRICE, WARN_AT = LIMIT - 10;   // 125 tickets per batch
+const PRICE = 2000, BOOK_PRICE = 2500;          // ticket, ride-token book (10 x Rs 250)
+const HANDOVER_AT = 250000, WARN_AMT = HANDOVER_AT - 20000;   // a batch is never more than Rs 250,000
+const val = c => (c.count || 0) * PRICE + (c.books || 0) * BOOK_PRICE;
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const contents = c => plural(c.count || 0, "ticket") + ((c.books || 0) ? " · " + plural(c.books, "token book") : "");
 // Pre-sold tickets (scan-2 only). Every other ticket 1-8000 is counter stock (scan-1 at a counter, then scan-2).
 const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
 const isCounter = n => n >= 1 && n <= 8000 && !PRESOLD.some(([a, b]) => n >= a && n <= b);
@@ -193,24 +196,27 @@ function ok(t) { $("dot").className = "dot"; $("status").textContent = t || "Liv
 function bad() { $("dot").className = "dot off"; $("status").textContent = "Can't reach the database"; $("err").textContent = "Live updates paused — check your internet connection. It will reconnect automatically."; $("err").classList.remove("hidden"); }
 
 function render() {
-  const closedBy = {}, gateSold = {}, gateAmt = {};
-  let handed = 0, awaiting = 0, readyAmt = 0, closedCnt = 0;
+  const closedBy = {}, gateT = {}, gateB = {}, gateV = {};
+  let handed = 0, awaiting = 0, readyAmt = 0, closedT = 0, closedB = 0;
   for (const b of batches) {
-    if (b.status === "collected") handed += b.amount; else if (b.status === "ready") readyAmt += b.amount; else awaiting += b.amount;
-    closedCnt += b.count;
-    closedBy[b.counterId] = (closedBy[b.counterId] || 0) + b.count;
+    const v = +b.amount || 0;
+    if (b.status === "collected") handed += v; else if (b.status === "ready") readyAmt += v; else awaiting += v;
+    closedT += b.count || 0; closedB += b.books || 0;
+    const k = closedBy[b.counterId] = closedBy[b.counterId] || { t: 0, b: 0, v: 0 };
+    k.t += b.count || 0; k.b += b.books || 0; k.v += v;
   }
-  let holding = 0, holdingCnt = 0, rows = "", alerts = [];
+  let holding = 0, openT = 0, openB = 0, rows = "";
   for (const [g, n] of COUNTERS) {
-    gateSold[g] = 0;
+    gateT[g] = gateB[g] = gateV[g] = 0;
     for (let i = 1; i <= n; i++) {
-      const id = `${g.split(" ")[0]}-${i}`, c = counters[id] || { count: 0, batchNo: 1 };
-      const sold = (closedBy[id] || 0) + c.count;
-      holding += c.count * PRICE; holdingCnt += c.count; gateSold[g] += sold;
-      const st = c.count >= LIMIT ? "full" : c.count >= WARN_AT ? "warn" : "";
-      rows += `<tr class="${st === "full" ? "duerow" : ""}"><td>${short(g)} ${i}</td><td class="t">#${c.batchNo}${c.openedAt && c.count ? " · " + fmtT(c.openedAt) : ""}</td>
-        <td class="r"><span class="${c.count ? "hot" : ""}" style="font-weight:700">${rs(c.count * PRICE)}</span> <span class="t">(${c.count})</span>
-        <div class="bar ${st}"><div style="width:${Math.min(100, c.count / LIMIT * 100)}%"></div></div></td><td class="r">${sold}</td></tr>`;
+      const id = `${g.split(" ")[0]}-${i}`, c = counters[id] || { count: 0, books: 0, batchNo: 1 };
+      const cb = closedBy[id] || { t: 0, b: 0, v: 0 }, v = val(c);
+      holding += v; openT += c.count || 0; openB += c.books || 0;
+      gateT[g] += cb.t + (c.count || 0); gateB[g] += cb.b + (c.books || 0); gateV[g] += cb.v + v;
+      const st = v >= WARN_AMT ? "warn" : "";
+      rows += `<tr><td>${short(g)} ${i}</td><td class="t">#${c.batchNo}${c.openedAt && v ? " · " + fmtT(c.openedAt) : ""}</td>
+        <td class="r"><span class="${v ? "hot" : ""}" style="font-weight:700">${rs(v)}</span><br><span class="t">${contents(c)}</span>
+        <div class="bar ${st}"><div style="width:${Math.min(100, v / HANDOVER_AT * 100)}%"></div></div></td><td class="r">${rs(cb.v + v)}</td></tr>`;
     }
   }
   $("ctrs").innerHTML = rows;
@@ -218,20 +224,21 @@ function render() {
   const full = batches.filter(b => b.status === "ready").sort((a, b) => a.closedAtLocal - b.closedAtLocal);
   $("dueHead").classList.toggle("hidden", !due.length);
   $("alerts").innerHTML = due.map(b =>
-      `<div class="alert due"><span><b>HANDOVER DUE</b><br>${esc(b.gate)} · Counter ${esc(b.counter)} · Batch #${esc(b.batchNo)}<br><small>${esc(b.count)} tickets · handed over ${fmtT(b.handedAtLocal || b.closedAtLocal)}</small></span>
+      `<div class="alert due"><span><b>HANDOVER DUE</b><br>${esc(b.gate)} · Counter ${esc(b.counter)} · Batch #${esc(b.batchNo)}<br><small>${esc(contents(b))} · handed over ${fmtT(b.handedAtLocal || b.closedAtLocal)}</small></span>
        <span class="act"><b>${rs(+b.amount || 0)}</b><br><button data-id="${esc(b.counterId)}-${esc(b.batchNo)}" data-act="collect">Mark collected</button></span></div>`).join("")
-    + full.map(b => `<div class="alert full"><span><b>Batch full — not handed over yet</b><br>${esc(b.gate)} · Counter ${esc(b.counter)} · Batch #${esc(b.batchNo)}<br><small>full since ${fmtT(b.closedAtLocal)} · seller still holds the cash</small></span><b>${rs(+b.amount || 0)}</b></div>`).join("");
-  const totCnt = closedCnt + holdingCnt;
-  $("totAmt").textContent = rs(totCnt * PRICE); $("totCnt").textContent = totCnt.toLocaleString();
+    + full.map(b => `<div class="alert full"><span><b>Batch full — not handed over yet</b><br>${esc(b.gate)} · Counter ${esc(b.counter)} · Batch #${esc(b.batchNo)}<br><small>${esc(contents(b))} · full since ${fmtT(b.closedAtLocal)} · seller still holds the cash</small></span><b>${rs(+b.amount || 0)}</b></div>`).join("");
+  const totT = closedT + openT, totB = closedB + openB;
+  $("totAmt").textContent = rs(handed + awaiting + readyAmt + holding);
+  $("totCnt").textContent = `${plural(totT, "ticket")} (Rs 2,000) · ${plural(totB, "token book")} (Rs 2,500)`;
   $("handed").textContent = rs(handed); $("awaiting").textContent = rs(awaiting); $("withS").textContent = rs(holding + readyAmt);
-  COUNTERS.forEach(([g], i) => { $("gN" + i).textContent = gateSold[g].toLocaleString(); $("gA" + i).textContent = rs(gateSold[g] * PRICE); });
-  $("stock").textContent = Math.max(0, COUNTER_STOCK - totCnt).toLocaleString();
+  COUNTERS.forEach(([g], i) => { $("gN" + i).textContent = rs(gateV[g]); $("gA" + i).textContent = `${gateT[g]} tickets · ${gateB[g]} books`; });
+  $("stock").textContent = Math.max(0, COUNTER_STOCK - totT).toLocaleString();
 
   const list = [...batches].sort((a, b) => b.closedAtLocal - a.closedAtLocal);
   $("hand").innerHTML = list.length ? list.map(b => {
     const key = b.counterId + "-" + b.batchNo, isNew = seenBatches && !seenBatches.has(key);
     const done = b.status === "collected";
-    return `<tr class="${isNew ? "new" : ""}"><td class="t">${fmtDT(b.closedAtLocal)}</td><td>${esc(short(b.gate))} ${esc(b.counter)} · #${esc(b.batchNo)}<br><span class="t">${esc(b.count)} tickets</span></td>
+    return `<tr class="${isNew ? "new" : ""}"><td class="t">${fmtDT(b.closedAtLocal)}</td><td>${esc(short(b.gate))} ${esc(b.counter)} · #${esc(b.batchNo)}<br><span class="t">${esc(contents(b))}</span></td>
       <td class="r amt">${rs(+b.amount || 0)}</td>
       <td class="r">${done ? `<span class="pill ok">COLLECTED ${b.collectedAtLocal ? fmtT(b.collectedAtLocal) : ""}</span><a href="#" class="undo" data-id="${esc(key)}" data-act="undo">undo</a>`
                            : b.status === "ready" ? `<span class="pill ready">FULL · WITH SELLER</span>` : `<span class="pill due">DUE</span>`}</td></tr>`;
@@ -250,7 +257,7 @@ document.addEventListener("click", e => {
   const undo = pending.act === "undo";
   $("mcTitle").textContent = undo ? "Undo — mark as due again?" : "Mark as collected?";
   $("mcWho").textContent = `${b.gate} · Counter ${b.counter} · Batch #${b.batchNo}`;
-  $("mcAmt").textContent = rs(+b.amount || 0); $("mcCnt").textContent = `${b.count} tickets`;
+  $("mcAmt").textContent = rs(+b.amount || 0); $("mcCnt").textContent = contents(b);
   $("mcNote").textContent = undo ? "Use this only if it was marked collected by mistake." : "Only confirm once you have counted the cash.";
   $("mcYes").textContent = undo ? "Mark as due" : "Mark collected";
   $("mcErr").classList.add("hidden"); $("mc").classList.remove("hidden");
