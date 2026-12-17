@@ -34,14 +34,16 @@
   .bar { height: 8px; background: rgba(255,255,255,.18); border-radius: 4px; margin-top: 14px; overflow: hidden; }
   .bar div { height: 100%; background: #fff; width: 0; transition: width .6s; }
   .pct { color: #c5cde3; font-size: 13px; margin-top: 6px; }
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 12px; }
   .kind { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; text-align: center; box-shadow: 0 1px 3px rgba(0,22,72,.06); }
-  .kind .n { font-size: 40px; font-weight: 800; color: var(--navy); line-height: 1.1; font-family: "Playfair Display", Georgia, serif; }
-  .kind .l { color: var(--navy); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; margin-top: 2px; }
+  .kind .n { font-size: 32px; font-weight: 800; color: var(--navy); line-height: 1.1; font-family: "Playfair Display", Georgia, serif; }
+  .kind .l { color: var(--navy); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; margin-top: 2px; }
   .kind .of { color: var(--muted); font-size: 12px; margin-top: 4px; }
   .kind .bar { background: #e6eaf3; margin-top: 8px; height: 6px; }
   .kind .bar div { background: var(--royal); }
   .kind.gold .bar div { background: #b8860b; }
+  .kind.green .bar div { background: #1f8a45; }
+  .kind { padding: 12px 8px; }
   .gates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
   .gate { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--royal); border-radius: 12px;
     padding: 12px 6px; text-align: center; }
@@ -87,9 +89,11 @@
   </div>
 
   <div class="split">
-    <div class="kind"><div class="n" id="pre">–</div><div class="l">Pre-sold tickets</div>
+    <div class="kind"><div class="n" id="pre">–</div><div class="l">Pre-sold</div>
       <div class="bar"><div id="preBar"></div></div><div class="of" id="preOf"></div></div>
-    <div class="kind gold"><div class="n" id="rest">–</div><div class="l">Other tickets</div>
+    <div class="kind green"><div class="n" id="comp">–</div><div class="l">Complimentary</div>
+      <div class="bar"><div id="compBar"></div></div><div class="of" id="compOf"></div></div>
+    <div class="kind gold"><div class="n" id="rest">–</div><div class="l">Gate-sale</div>
       <div class="bar"><div id="restBar"></div></div><div class="of" id="restOf"></div></div>
   </div>
 
@@ -115,9 +119,12 @@ const firebaseConfig = {
   appId: "1:421863546706:web:ac193fa6be2865a283648b"
 };
 const TICKETS = 8000;
-// Pre-sold ticket ranges (for the "of N" figures; each scan already carries counter: true/false)
-const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
-const PRESOLD_N = PRESOLD.reduce((t, [a, b]) => t + b - a + 1, 0), REST_N = TICKETS - PRESOLD_N;
+// Ticket ranges (for the "of N" figures; each scan already carries cat: pre / comp / gate)
+const PRESOLD = [[1,95],[101,111],[126,270],[276,300],[326,447],[451,500],[576,667],[1301,1325],[1351,1375],[2051,2059],[2126,2150],[2326,2350],[2451,3040],[3051,3148],[3151,3225],[3276,3325],[3426,3430],[3451,3463],[3476,3488],[4001,4002],[4051,4075],[4101,4125],[4151,4200],[4351,4400]], COMP = [[501,525],[826,975],[3226,3250],[3951,4000],[4326,4350],[4426,4500]];
+const size = rs => rs.reduce((t, [a, b]) => t + b - a + 1, 0);
+const TAG = { pre: ' <span style="color:#0a2a8a;font-size:11px;font-weight:600">PRE-SOLD</span>',
+  comp: ' <span style="color:#1f8a45;font-size:11px;font-weight:600">COMP</span>' };
+const PRESOLD_N = size(PRESOLD), COMP_N = size(COMP), REST_N = TICKETS - PRESOLD_N - COMP_N;
 const GATES = ["Main Gate", "Nursery Gate", "Pool Gate"];
 
 const db = initializeFirestore(initializeApp(firebaseConfig), { experimentalAutoDetectLongPolling: true });
@@ -137,9 +144,10 @@ async function refreshCounts() {
   lastCount = Date.now();
   try {
     const cnt = q => getCountFromServer(q).then(c => c.data().count);
-    const [counts, pre] = await Promise.all([
+    const [counts, pre, comp] = await Promise.all([
       Promise.all(GATES.map(g => cnt(query(scans, where("gate", "==", g))))),
-      cnt(query(scans, where("counter", "==", false)))
+      cnt(query(scans, where("cat", "==", "pre"))),
+      cnt(query(scans, where("cat", "==", "comp")))
     ]);
     counts.forEach((c, i) => $("g" + i).textContent = fmt(c));
     const total = counts.reduce((a, b) => a + b, 0);
@@ -147,12 +155,14 @@ async function refreshCounts() {
     const p = Math.min(100, total / TICKETS * 100);
     $("barFill").style.width = p + "%";
     $("pct").textContent = `${p.toFixed(1)}% of ${fmt(TICKETS)} tickets`;
-    const rest = Math.max(0, total - pre);
-    $("pre").textContent = fmt(pre); $("rest").textContent = fmt(rest);
+    const rest = Math.max(0, total - pre - comp);
+    $("pre").textContent = fmt(pre); $("comp").textContent = fmt(comp); $("rest").textContent = fmt(rest);
+    $("compBar").style.width = Math.min(100, comp / COMP_N * 100) + "%";
+    $("compOf").textContent = `of ${fmt(COMP_N)}`;
     $("preBar").style.width = Math.min(100, pre / PRESOLD_N * 100) + "%";
     $("restBar").style.width = Math.min(100, rest / REST_N * 100) + "%";
-    $("preOf").textContent = `of ${fmt(PRESOLD_N)} pre-sold`;
-    $("restOf").textContent = `of ${fmt(REST_N)} others`;
+    $("preOf").textContent = `of ${fmt(PRESOLD_N)}`;
+    $("restOf").textContent = `of ${fmt(REST_N)}`;
     $("updated").textContent = "Updated " + time(Date.now());
     setStatus(true, "Live");
     $("err").classList.add("hidden");
@@ -173,7 +183,7 @@ onSnapshot(query(scans, orderBy("atLocal", "desc"), limit(15)), snap => {
   const ids = new Set(snap.docs.map(d => d.id));
   $("latest").innerHTML = snap.docs.map(d => {
     const r = d.data(), isNew = seen && !seen.has(d.id);
-    return `<tr class="${isNew ? "new" : ""}"><td class="t">${time(r.atLocal)}</td><td class="k">#${esc(r.ticket)}${r.counter === false ? ' <span style="color:#0a2a8a;font-size:11px;font-weight:600">PRE-SOLD</span>' : ''}</td><td class="g">${esc(r.gate)} · ${esc(r.scanner)}</td></tr>`;
+    return `<tr class="${isNew ? "new" : ""}"><td class="t">${time(r.atLocal)}</td><td class="k">#${esc(r.ticket)}${TAG[r.cat] || ''}</td><td class="g">${esc(r.gate)} · ${esc(r.scanner)}</td></tr>`;
   }).join("");
   if (seen && Date.now() - lastCount > 5000) refreshCounts();   // new scan: update counts (at most every 5 s)
   seen = ids;

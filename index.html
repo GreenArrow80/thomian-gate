@@ -126,8 +126,12 @@ const firebaseConfig = {
 };
 /* ==================================================================================== */
 // Pre-sold ticket ranges. Each scan is tagged pre-sold or not, so the dashboard can show both counts.
-const PRESOLD = [[1,75],[126,250],[276,300],[326,425],[451,500],[576,650],[426,447],[651,667],[676,693],[1301,1325],[1351,1375],[2126,2150],[2426,2450],[2501,3025],[3026,3040],[3051,3100],[3176,3225],[3426,3430],[3451,3463],[3476,3480],[4101,4125],[4176,4200],[4351,4425]];
-const isCounter = n => n >= 1 && n <= 8000 && !PRESOLD.some(([a, b]) => n >= a && n <= b);
+const PRESOLD = [[1,95],[101,111],[126,270],[276,300],[326,447],[451,500],[576,667],[1301,1325],[1351,1375],[2051,2059],[2126,2150],[2326,2350],[2451,3040],[3051,3148],[3151,3225],[3276,3325],[3426,3430],[3451,3463],[3476,3488],[4001,4002],[4051,4075],[4101,4125],[4151,4200],[4351,4400]];
+// Complimentary ticket ranges. Every other ticket 1-8000 is a gate sale.
+const COMP = [[501,525],[826,975],[3226,3250],[3951,4000],[4326,4350],[4426,4500]];
+const inAny = (n, rs) => rs.some(([a, b]) => n >= a && n <= b);
+const category = n => inAny(n, PRESOLD) ? "pre" : inAny(n, COMP) ? "comp" : "gate";
+const CAT_LABEL = { pre: "PRE-SOLD", comp: "COMPLIMENTARY", gate: "GATE SALE" };
 
 // Fingerprints of the 8,000 valid ticket codes (SHA-256, first 12 hex chars).
 // The real codes are NOT stored in this page, so the page can't be used to make tickets.
@@ -234,7 +238,7 @@ async function onScan(text) {
       runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         if (snap.exists()) return { dup: true, d: snap.data() };
-        tx.set(ref, { ticket, gate, scanner: +num, counter: isCounter(+ticket), at: serverTimestamp(), atLocal: Date.now() });
+        tx.set(ref, { ticket, gate, scanner: +num, cat: category(+ticket), at: serverTimestamp(), atLocal: Date.now() });
         return { dup: false };
       }),
       timeout(7000)
@@ -243,7 +247,7 @@ async function onScan(text) {
       show("bad", "✕", "ALREADY USED", `Ticket ${ticket} was scanned at <b>${res.d.gate}</b> (scanner ${res.d.scanner}) at <b>${fmtTime(res.d.atLocal)}</b>.<br>Do not admit — call the gate supervisor.`);
     } else {
       mine++; $("mine").textContent = mine; bumpCount();
-      show("ok", "✓", "ADMIT", `Ticket ${ticket}`, 1600);
+      show("ok", "✓", "ADMIT", `Ticket ${ticket}<br><b>${CAT_LABEL[category(+ticket)]}</b>`, 1600);
     }
   } catch (e) {
     show("amber", "!", "NO CONNECTION", `Ticket ${ticket} is genuine, but this phone couldn't reach the database to check if it was already used.<br>Check mobile data and scan again.`);
