@@ -89,7 +89,7 @@
 <!-- Scanner -->
 <section id="scan" class="hidden">
   <header>
-    <div class="brand"><img src="logo.jpg" alt=""><div><b id="whoami"></b><span id="net" class="on">online</span></div></div>
+    <div class="brand"><img src="logo.jpg" alt=""><div><b id="whoami"></b><small id="dayline" style="display:block;font-size:12px;opacity:.85;font-weight:600"></small><span id="net" class="on">online</span></div></div>
     <button id="changeBtn">Change</button>
   </header>
   <main>
@@ -132,6 +132,11 @@ const COMP = [[501,525],[826,975],[3226,3250],[3951,4000],[4326,4350],[4426,4500
 const inAny = (n, rs) => rs.some(([a, b]) => n >= a && n <= b);
 const category = n => inAny(n, PRESOLD) ? "pre" : inAny(n, COMP) ? "comp" : "gate";
 const CAT_LABEL = { pre: "PRE-SOLD", comp: "COMPLIMENTARY", gate: "GATE SALE" };
+// Ticket day. Gate-sale and complimentary tickets are valid only on their day; pre-sold tickets on either day (once).
+const DAY18 = [[1, 2500], [5001, 6000], [7501, 7750]];
+const ticketDay = n => inAny(n, DAY18) ? "2026-12-18" : "2026-12-19";
+const DAY_NAME = { "2026-12-18": "Friday 18 December", "2026-12-19": "Saturday 19 December" };
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
 
 // Fingerprints of the 8,000 valid ticket codes (SHA-256, first 12 hex chars).
 // The real codes are NOT stored in this page, so the page can't be used to make tickets.
@@ -162,9 +167,18 @@ function showSetup() { fillNums(); $("setup").classList.remove("hidden"); }
 function showScan() {
   $("setup").classList.add("hidden"); $("scan").classList.remove("hidden");
   $("whoami").textContent = `${gate} · Scanner ${num}`;
+  showDay();
   if (!configured) { $("warn").textContent = "Not connected to the database yet — scans can't be checked for duplicates. Ask the organiser to finish setup."; $("warn").classList.remove("hidden"); }
   refreshCount();
 }
+
+/* ---------- today's date (so a phone with the wrong date is noticed) ---------- */
+function showDay() {
+  const d = today(), el = $("dayline");
+  el.textContent = DAY_NAME[d] ? "Today: " + DAY_NAME[d] : "Today: " + d + " — not a fair day";
+  el.style.color = DAY_NAME[d] ? "" : "#c77700";
+}
+setInterval(showDay, 60000);
 
 /* ---------- network indicator ---------- */
 function net() { const on = navigator.onLine; $("net").textContent = on ? "online" : "OFFLINE"; $("net").className = on ? "on" : "off"; }
@@ -230,6 +244,11 @@ async function onScan(text) {
     return;
   }
   const ticket = m[1];
+  const cat = category(+ticket), day = ticketDay(+ticket);
+  if (cat !== "pre" && day !== today()) {
+    show("bad", "✕", "WRONG DAY", `Ticket ${ticket} is a <b>${CAT_LABEL[cat]}</b> ticket for <b>${DAY_NAME[day]}</b> only.<br>Do not admit — call the gate supervisor.`);
+    return;
+  }
   if (!db) { show("amber", "!", "VALID — NOT CHECKED", `Ticket ${ticket} is genuine, but the scanner isn't connected so it can't check if it was already used.`); return; }
 
   try {
@@ -238,16 +257,16 @@ async function onScan(text) {
       runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         if (snap.exists()) return { dup: true, d: snap.data() };
-        tx.set(ref, { ticket, gate, scanner: +num, cat: category(+ticket), at: serverTimestamp(), atLocal: Date.now() });
+        tx.set(ref, { ticket, gate, scanner: +num, cat, at: serverTimestamp(), atLocal: Date.now() });
         return { dup: false };
       }),
       timeout(7000)
     ]);
     if (res.dup) {
-      show("bad", "✕", "ALREADY USED", `Ticket ${ticket} was scanned at <b>${res.d.gate}</b> (scanner ${res.d.scanner}) at <b>${fmtTime(res.d.atLocal)}</b>.<br>Do not admit — call the gate supervisor.`);
+      show("bad", "✕", "ALREADY USED", `Ticket ${ticket} was scanned at <b>${res.d.gate}</b> (scanner ${res.d.scanner}) on <b>${new Date(res.d.atLocal).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</b> at <b>${fmtTime(res.d.atLocal)}</b>.<br>Do not admit — call the gate supervisor.`);
     } else {
       mine++; $("mine").textContent = mine; bumpCount();
-      show("ok", "✓", "ADMIT", `Ticket ${ticket}<br><b>${CAT_LABEL[category(+ticket)]}</b>`, 1600);
+      show("ok", "✓", "ADMIT", `Ticket ${ticket}<br><b>${CAT_LABEL[cat]}</b>`, 1600);
     }
   } catch (e) {
     show("amber", "!", "NO CONNECTION", `Ticket ${ticket} is genuine, but this phone couldn't reach the database to check if it was already used.<br>Check mobile data and scan again.`);
