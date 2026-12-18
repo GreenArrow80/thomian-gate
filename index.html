@@ -128,7 +128,7 @@ const firebaseConfig = {
 // Pre-sold ticket ranges. Each scan is tagged pre-sold or not, so the dashboard can show both counts.
 const PRESOLD = [[1,95],[101,111],[126,270],[276,300],[326,447],[451,500],[576,667],[1301,1325],[1351,1375],[2051,2059],[2126,2150],[2326,2350],[2451,3040],[3051,3148],[3151,3225],[3276,3325],[3426,3430],[3451,3463],[3476,3488],[4001,4002],[4051,4075],[4101,4125],[4151,4200],[4351,4400]];
 // Complimentary ticket ranges. Every other ticket 1-8000 is a gate sale.
-const COMP = [[501,525],[826,975],[3226,3250],[3951,4000],[4326,4350],[4426,4500]];
+const COMP = [[501,525],[826,975],[3226,3250],[3951,4000],[4326,4350],[4426,4500],[7751,8000]];
 const inAny = (n, rs) => rs.some(([a, b]) => n >= a && n <= b);
 const category = n => inAny(n, PRESOLD) ? "pre" : inAny(n, COMP) ? "comp" : "gate";
 const CAT_LABEL = { pre: "PRE-SOLD", comp: "COMPLIMENTARY", gate: "GATE SALE" };
