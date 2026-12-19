@@ -96,7 +96,7 @@
     <div id="warn" class="hidden"></div>
     <div id="reader"></div>
     <button class="big" id="startBtn">START CAMERA</button>
-    <div class="stats">Admitted so far (all gates)<br><b id="count">–</b></div>
+    <div class="stats">Admitted today (all gates)<br><b id="count">–</b></div>
     <div class="stats" style="font-size:13px">This phone: <span id="mine">0</span> admitted</div>
   </main>
 </section>
@@ -112,7 +112,7 @@
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { initializeFirestore, doc, collection, runTransaction, serverTimestamp, getCountFromServer }
+import { initializeFirestore, doc, collection, runTransaction, serverTimestamp, getCountFromServer, query, where, Timestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== Firebase settings (from Firebase console → Project settings → Your apps) ===== */
@@ -136,6 +136,10 @@ const CAT_LABEL = { pre: "PRE-SOLD", comp: "COMPLIMENTARY", gate: "GATE SALE" };
 const DAY18 = [[1, 2500], [5001, 6000], [7501, 7750]];
 const ticketDay = n => inAny(n, DAY18) ? "2026-12-18" : "2026-12-19";
 const DAY_NAME = { "2026-12-18": "Friday 18 December", "2026-12-19": "Saturday 19 December" };
+// Day 2 (Saturday 19th) rules: any ticket in our format is admitted once today, unless it was used yesterday.
+// Tickets 5001-8000 may exist as two printed copies, so each of those numbers can be admitted twice in total.
+const DAY2_START = 1797618600000; // Sat 19 Dec 2026 00:00 Sri Lanka time
+const DUP_OK = n => n >= 5001 && n <= 8000;
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
 
 // Fingerprints of the 8,000 valid ticket codes (SHA-256, first 12 hex chars).
@@ -239,36 +243,45 @@ async function onScan(text) {
   busy = true; lastCode = code; lastAt = now;
 
   const m = code.match(/^TKT-(\d{5})-[A-Z0-9]{8}$/);
-  if (!m || !VALID.has(await fingerprint(code))) {
+  if (!m || +m[1] < 1 || +m[1] > 9999) {
     show("bad", "✕", "NOT VALID", "This is not one of our tickets.<br>Do not admit — call the gate supervisor.");
     return;
   }
-  const ticket = m[1];
-  const cat = category(+ticket), day = ticketDay(+ticket);
-  if (cat !== "pre" && day !== today()) {
-    show("bad", "✕", "WRONG DAY", `Ticket ${ticket} is a <b>${CAT_LABEL[cat]}</b> ticket for <b>${DAY_NAME[day]}</b> only.<br>Do not admit — call the gate supervisor.`);
-    return;
-  }
+  const ticket = m[1], n = +ticket;
+  const cat = category(n);
   if (!db) { show("amber", "!", "VALID — NOT CHECKED", `Ticket ${ticket} is genuine, but the scanner isn't connected so it can't check if it was already used.`); return; }
 
   try {
-    const ref = doc(db, "scans", code);
+    const ref = doc(db, "scans", code), ref2 = doc(db, "scans", code + "-2");
+    const entry = { ticket, gate, scanner: +num, cat, at: serverTimestamp(), atLocal: Date.now() };
     const res = await Promise.race([
       runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
-        if (snap.exists()) return { dup: true, d: snap.data() };
-        tx.set(ref, { ticket, gate, scanner: +num, cat, at: serverTimestamp(), atLocal: Date.now() });
-        return { dup: false };
+        if (!snap.exists()) { tx.set(ref, entry); return { ok: 1 }; }
+        if (!DUP_OK(n)) return { dup: [snap.data()] };
+        const snap2 = await tx.get(ref2);
+        if (!snap2.exists()) { tx.set(ref2, entry); return { ok: 2, first: snap.data() }; }
+        return { dup: [snap.data(), snap2.data()] };
       }),
       timeout(7000)
     ]);
+    const when = d => `<b>${d.gate}</b> (scanner ${d.scanner}) on <b>${new Date(d.atLocal).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</b> at <b>${fmtTime(d.atLocal)}</b>`;
     if (res.dup) {
-      show("bad", "✕", "ALREADY USED", `Ticket ${ticket} was scanned at <b>${res.d.gate}</b> (scanner ${res.d.scanner}) on <b>${new Date(res.d.atLocal).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</b> at <b>${fmtTime(res.d.atLocal)}</b>.<br>Do not admit — call the gate supervisor.`);
+      const msg = res.dup.length === 1
+        ? `Ticket ${ticket} was already scanned at ${when(res.dup[0])}${res.dup[0].atLocal < DAY2_START ? " — <b>used yesterday</b>" : ""}.`
+        : `Both copies of ticket ${ticket} have been used:<br>1st at ${when(res.dup[0])}<br>2nd at ${when(res.dup[1])}.`;
+      show("bad", "✕", "ALREADY USED", `${msg}<br>Do not admit — call the gate supervisor.`);
     } else {
       mine++; $("mine").textContent = mine; bumpCount();
-      show("ok", "✓", "ADMIT", `Ticket ${ticket}<br><b>${CAT_LABEL[cat]}</b>`, 1600);
+      const extra = res.ok === 2 ? `<br><span style="font-size:15px">2nd copy of this number (1st used ${new Date(res.first.atLocal).toLocaleDateString([], { weekday: "short" })} ${fmtTime(res.first.atLocal)})</span>` : "";
+      show("ok", "✓", "ADMIT", `Ticket ${ticket}<br><b>${CAT_LABEL[cat]}</b>${extra}`, res.ok === 2 ? 2600 : 1600);
     }
   } catch (e) {
+    if (e && e.code === "permission-denied") {
+      show("amber", "!", "CALL SUPERVISOR", `Ticket ${ticket} can't be recorded yet — today's system update is still being switched on.<br>The supervisor decides whether to admit.`);
+      lastCode = "";
+      return;
+    }
     show("amber", "!", "NO CONNECTION", `Ticket ${ticket} is genuine, but this phone couldn't reach the database to check if it was already used.<br>Check mobile data and scan again.`);
     lastCode = ""; // allow an immediate rescan
   }
@@ -279,7 +292,7 @@ let mine = 0, total = null;
 function bumpCount() { if (total !== null) $("count").textContent = (++total).toLocaleString(); }
 async function refreshCount() {
   if (!db) return;
-  try { const c = await getCountFromServer(collection(db, "scans")); total = c.data().count; $("count").textContent = total.toLocaleString(); } catch (e) {}
+  try { const c = await getCountFromServer(query(collection(db, "scans"), where("at", ">=", Timestamp.fromMillis(DAY2_START)))); total = c.data().count; $("count").textContent = total.toLocaleString(); } catch (e) {}
 }
 setInterval(refreshCount, 120000); // every 2 min keeps well inside the free plan
 

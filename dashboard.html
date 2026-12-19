@@ -62,6 +62,13 @@
   #err { background: #fde8e8; color: #8a1c1c; border: 1px solid #f3b4b4; border-radius: 10px; padding: 12px; margin-top: 12px; font-size: 14px; }
   .hidden { display: none; }
   .foot { color: #8a94ad; font-size: 12px; text-align: center; margin: 16px 0 4px; }
+  .audit { margin-top: 12px; }
+  .audit .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .audit .row:last-child { border-bottom: 0; }
+  .audit .hd { display: flex; justify-content: space-between; align-items: baseline; }
+  .audit .hd b { color: var(--navy); font-size: 15px; }
+  .audit .hd span { font-size: 24px; font-weight: 800; color: var(--navy); font-family: "Playfair Display", Georgia, serif; }
+  .audit .dt { color: var(--muted); font-size: 13px; margin-top: 2px; line-height: 1.5; }
   .motto { text-align: center; color: #8a94ad; font-size: 11px; letter-spacing: 4px; margin: 6px 0 12px; }
 </style>
 </head>
@@ -77,9 +84,8 @@
 
   <div class="card total">
     <div class="n" id="total">–</div>
-    <div class="l">total scanned in · all gates</div>
-    <div class="bar"><div id="barFill"></div></div>
-    <div class="pct" id="pct"></div>
+    <div class="l">scanned in today · Sat 19 Dec · all gates</div>
+    <div class="pct" id="pct" style="margin-top:8px"></div>
   </div>
 
   <div class="gates">
@@ -89,25 +95,29 @@
   </div>
 
   <div class="split">
-    <div class="kind"><div class="n" id="pre">–</div><div class="l">Pre-sold</div>
-      <div class="bar"><div id="preBar"></div></div><div class="of" id="preOf"></div></div>
-    <div class="kind green"><div class="n" id="comp">–</div><div class="l">Complimentary</div>
-      <div class="bar"><div id="compBar"></div></div><div class="of" id="compOf"></div></div>
-    <div class="kind gold"><div class="n" id="rest">–</div><div class="l">Gate-sale</div>
-      <div class="bar"><div id="restBar"></div></div><div class="of" id="restOf"></div></div>
+    <div class="kind"><div class="n" id="pre">–</div><div class="l">Pre-sold</div><div class="of">today</div></div>
+    <div class="kind green"><div class="n" id="comp">–</div><div class="l">Complimentary</div><div class="of">today</div></div>
+    <div class="kind gold"><div class="n" id="rest">–</div><div class="l">Gate-sale</div><div class="of">today</div></div>
+  </div>
+
+  <div class="card audit">
+    <h2>For the audit</h2>
+    <div class="row"><div class="hd"><b>Fri 18 Dec (day 1, final)</b><span id="yTot">–</span></div><div class="dt" id="yDet"></div></div>
+    <div class="row"><div class="hd"><b>Sat 19 Dec (today)</b><span id="tTot">–</span></div><div class="dt" id="tDet"></div></div>
+    <div class="row"><div class="hd"><b>Both days</b><span id="bTot">–</span></div><div class="dt" id="bDet"></div></div>
   </div>
 
   <div class="card">
     <h2>Latest scans</h2>
     <table><tbody id="latest"><tr><td class="empty" colspan="3">Waiting for the first scan…</td></tr></tbody></table>
   </div>
-  <div class="foot">Read-only view. Counts refresh every 15 seconds; latest scans appear instantly.</div>
+  <div class="foot">Read-only view. Today's counts start from 0 at midnight; yesterday's are kept for the audit. Counts refresh every 15 seconds; latest scans appear instantly.</div>
   <div class="motto">ESTO PERPETUA</div>
 </main>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { initializeFirestore, collection, query, where, orderBy, limit, onSnapshot, getCountFromServer }
+import { initializeFirestore, collection, query, where, orderBy, limit, onSnapshot, getCountFromServer, getDocs, Timestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -124,7 +134,6 @@ const PRESOLD = [[1,95],[101,111],[126,270],[276,300],[326,447],[451,500],[576,6
 const size = rs => rs.reduce((t, [a, b]) => t + b - a + 1, 0);
 const TAG = { pre: ' <span style="color:#0a2a8a;font-size:11px;font-weight:600">PRE-SOLD</span>',
   comp: ' <span style="color:#1f8a45;font-size:11px;font-weight:600">COMP</span>' };
-const PRESOLD_N = size(PRESOLD), COMP_N = size(COMP), REST_N = TICKETS - PRESOLD_N - COMP_N;
 const GATES = ["Main Gate", "Nursery Gate", "Pool Gate"];
 
 const db = initializeFirestore(initializeApp(firebaseConfig), { experimentalAutoDetectLongPolling: true });
@@ -137,32 +146,45 @@ const time = ms => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute
 function setStatus(ok, text) { $("dot").className = ok ? "dot" : "dot off"; $("status").textContent = text; }
 function showErr(t) { $("err").textContent = t; $("err").classList.remove("hidden"); }
 
-/* Counts: one cheap count query per gate, every 15 s (paused while the screen is off). */
-let lastCount = 0;
+/* Day 1 (Fri 18) is finished, so its breakdown is read once and kept on this phone.
+   Today = all-time counts (cheap count queries) minus day 1. */
+const DAY2_START = 1797618600000; // Sat 19 Dec 2026 00:00 Sri Lanka time
+const Y_KEY = "day1-final-v1";
+const blank = () => ({ total: 0, g: [0, 0, 0], pre: 0, comp: 0 });
+async function day1() {
+  try { const c = JSON.parse(localStorage.getItem(Y_KEY) || "null"); if (c) return c; } catch (e) {}
+  if (Date.now() < DAY2_START + 10 * 60000) return null; // only once day 1 is truly over
+  const snap = await getDocs(query(scans, where("at", "<", Timestamp.fromMillis(DAY2_START))));
+  const y = blank();
+  snap.forEach(d => { const r = d.data(); y.total++; const i = GATES.indexOf(r.gate); if (i >= 0) y.g[i]++; if (r.cat === "pre") y.pre++; else if (r.cat === "comp") y.comp++; });
+  try { localStorage.setItem(Y_KEY, JSON.stringify(y)); } catch (e) {}
+  return y;
+}
+const detail = x => `Main ${fmt(x.g[0])} · Nursery ${fmt(x.g[1])} · Pool ${fmt(x.g[2])}<br>Pre-sold ${fmt(x.pre)} · Complimentary ${fmt(x.comp)} · Gate-sale ${fmt(x.total - x.pre - x.comp)}`;
+
+let lastCount = 0, Y = null;
 async function refreshCounts() {
   if (document.hidden) return;
   lastCount = Date.now();
   try {
+    if (!Y) Y = await day1();
+    const y = Y || blank();
     const cnt = q => getCountFromServer(q).then(c => c.data().count);
-    const [counts, pre, comp] = await Promise.all([
+    const [gAll, preAll, compAll] = await Promise.all([
       Promise.all(GATES.map(g => cnt(query(scans, where("gate", "==", g))))),
       cnt(query(scans, where("cat", "==", "pre"))),
       cnt(query(scans, where("cat", "==", "comp")))
     ]);
-    counts.forEach((c, i) => $("g" + i).textContent = fmt(c));
-    const total = counts.reduce((a, b) => a + b, 0);
-    $("total").textContent = fmt(total);
-    const p = Math.min(100, total / TICKETS * 100);
-    $("barFill").style.width = p + "%";
-    $("pct").textContent = `${p.toFixed(1)}% of ${fmt(TICKETS)} tickets`;
-    const rest = Math.max(0, total - pre - comp);
-    $("pre").textContent = fmt(pre); $("comp").textContent = fmt(comp); $("rest").textContent = fmt(rest);
-    $("compBar").style.width = Math.min(100, comp / COMP_N * 100) + "%";
-    $("compOf").textContent = `of ${fmt(COMP_N)}`;
-    $("preBar").style.width = Math.min(100, pre / PRESOLD_N * 100) + "%";
-    $("restBar").style.width = Math.min(100, rest / REST_N * 100) + "%";
-    $("preOf").textContent = `of ${fmt(PRESOLD_N)}`;
-    $("restOf").textContent = `of ${fmt(REST_N)}`;
+    const all = { g: gAll, total: gAll.reduce((a, b) => a + b, 0), pre: preAll, comp: compAll };
+    const t = { g: all.g.map((v, i) => Math.max(0, v - y.g[i])), pre: Math.max(0, all.pre - y.pre), comp: Math.max(0, all.comp - y.comp) };
+    t.total = t.g.reduce((a, b) => a + b, 0);
+    t.g.forEach((c, i) => $("g" + i).textContent = fmt(c));
+    $("total").textContent = fmt(t.total);
+    $("pre").textContent = fmt(t.pre); $("comp").textContent = fmt(t.comp); $("rest").textContent = fmt(Math.max(0, t.total - t.pre - t.comp));
+    $("pct").textContent = Y ? `Yesterday ${fmt(y.total)} · Both days ${fmt(all.total)}` : "Yesterday's total loading…";
+    $("yTot").textContent = Y ? fmt(y.total) : "…"; $("yDet").innerHTML = Y ? detail(y) : "";
+    $("tTot").textContent = fmt(t.total); $("tDet").innerHTML = detail(t);
+    $("bTot").textContent = fmt(all.total); $("bDet").innerHTML = detail(all);
     $("updated").textContent = "Updated " + time(Date.now());
     setStatus(true, "Live");
     $("err").classList.add("hidden");
@@ -183,7 +205,7 @@ onSnapshot(query(scans, orderBy("atLocal", "desc"), limit(15)), snap => {
   const ids = new Set(snap.docs.map(d => d.id));
   $("latest").innerHTML = snap.docs.map(d => {
     const r = d.data(), isNew = seen && !seen.has(d.id);
-    return `<tr class="${isNew ? "new" : ""}"><td class="t">${time(r.atLocal)}</td><td class="k">#${esc(r.ticket)}${TAG[r.cat] || ''}</td><td class="g">${esc(r.gate)} · ${esc(r.scanner)}</td></tr>`;
+    return `<tr class="${isNew ? "new" : ""}"><td class="t">${time(r.atLocal)}</td><td class="k">#${esc(r.ticket)}${TAG[r.cat] || ''}${d.id.endsWith("-2") ? ' <span style="color:#c77700;font-size:11px;font-weight:600">2ND COPY</span>' : ''}</td><td class="g">${esc(r.gate)} · ${esc(r.scanner)}</td></tr>`;
   }).join("");
   if (seen && Date.now() - lastCount > 5000) refreshCounts();   // new scan: update counts (at most every 5 s)
   seen = ids;
